@@ -4,9 +4,8 @@ Every legal transition, the one name an action key may occupy, and the single
 routing table the watcher follows live here. These functions decide what happens
 next from recorded state alone; they never fetch evidence or admit a plan.
 
-The fixed email templates live here too, with the validator and plain-text
-rendering of the branch status document they carry, since both read retained run
-state as untrusted input.
+The validator and plain-text rendering of the branch status document live here
+too, since they read retained run state as untrusted input.
 """
 
 from __future__ import annotations
@@ -307,17 +306,10 @@ def retained_notification_issue(prior: dict[str, Any] | None) -> dict[str, Any] 
     return None
 
 
-EMAIL_SUBJECT_PREFIX = "[php-bin autorelease]"
-# A publish run only succeeds once it has dispatched the next watcher run.
-EMAIL_NEXT_WATCHER_SENTENCE = "The next watcher run was started to take the next due release, if any."
-# The admitted actions whose routes can move main or start work (WATCH_ROUTES_HELD).
-EMAIL_HELD_ACTIONS = frozenset({"no_change", "new_patch", "new_branch", "branch_eol", "recipe_rebuild"})
-# Repository slugs reach the digest from `github.repository`, never from run state.
-EMAIL_REPOSITORY_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 # ACTION_KEY_RE fixes key syntax only, so each version-deriving action also pins
 # the key family it may carry. blocked/needs_human carry whatever key stopped, so
 # they accept any.
-EMAIL_ACTION_KEY_PREFIXES = {
+STATUS_ACTION_KEY_PREFIXES = {
     "no_change": {"no_change"},
     "new_patch": {"new_patch"},
     "new_branch": {"new_branch"},
@@ -328,9 +320,9 @@ EMAIL_ACTION_KEY_PREFIXES = {
 
 # The branch status document (`schemas/autorelease-status.schema.json`). `_status`
 # derives it from one retained watcher capture; it is read back here because the
-# email digest and the published page render it, and a retained copy is untrusted
-# input like any other run state. Rejection messages name fields, never values, so a
-# rejection reason is safe to interpolate into an email.
+# published page renders it, and a retained copy is untrusted input like any other
+# run state. Rejection messages name fields, never values, so a rejection reason is
+# safe to show wherever the rejection is reported.
 STATUS_SCHEMA_VERSION = 1
 STATUS_FIELDS = frozenset(
     {
@@ -543,7 +535,7 @@ def _validate_status_branch(item: Any, checked: dt.date) -> None:
 def validate_status_document(document: Any) -> dict[str, Any]:
     """Validate a branch status document against its exact reviewed shape, or raise.
 
-    Every value the email digest, the published page, or a badge renders is checked
+    Every value the published page or a badge renders is checked
     here: versions and tags by the release grammar, dates and times by format, keys by
     the action-key grammar, capture IDs by the fixed source set, and the summary by
     recomputation. Cross-field claims are checked too, so `current` always means the
@@ -566,7 +558,7 @@ def validate_status_document(document: Any) -> dict[str, Any]:
             isinstance(action_key, str) and bool(ACTION_KEY_RE.fullmatch(action_key)),
             "status action key is invalid",
         )
-        allowed_prefixes = EMAIL_ACTION_KEY_PREFIXES.get(action)
+        allowed_prefixes = STATUS_ACTION_KEY_PREFIXES.get(action)
         require(
             allowed_prefixes is None or action_key.split(":")[0] in allowed_prefixes,
             "status action key does not match its action",
@@ -631,7 +623,7 @@ def status_checked_label(document: dict[str, Any]) -> str:
 def status_block(document: dict[str, Any]) -> str:
     """Render a validated status document as the fixed-format plain-text table.
 
-    The email digest and the published page show exactly this block: one row per
+    The published page and the `status` CLI show exactly this block: one row per
     maintained branch, then one line naming in-progress work, the selected rebuilds,
     and the captures whose digest changed, then capture health when it failed. A
     value the capture could not establish reads `unknown`; a branch with no php-bin
@@ -684,339 +676,6 @@ def status_block(document: dict[str, Any]) -> str:
     if health["unreadableCaptures"]:
         lines.append(f"Unreadable captures: {', '.join(health['unreadableCaptures'])}")
     return "\n".join(lines)
-
-
-def _email_status(report: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
-    """Return the status paragraph for a watcher digest, and the document if it validated.
-
-    A missing or rejected document never stops the digest: the template is still sent
-    with a fixed line saying why the table is absent, since the run outcome the
-    template reports does not depend on it.
-    """
-    if report.get("statusUnreadable"):
-        return "Branch status: unavailable; the retained status document is not valid JSON.", None
-    document = report.get("status")
-    if document is None:
-        return "Branch status: unavailable; this run retained no status document.", None
-    try:
-        validate_status_document(document)
-    except ControlError as error:
-        return f"Branch status: unavailable; the retained status document was rejected ({error}).", None
-    return status_block(document), document
-
-
-def _email(template: str, subject: str, *paragraphs: str, run_url: str) -> dict[str, Any]:
-    return {
-        "template": template,
-        "subject": f"{EMAIL_SUBJECT_PREFIX} {subject}",
-        "body": "\n\n".join([*paragraphs, f"Run: {run_url}"]),
-    }
-
-
-def email_digest(report: dict[str, Any]) -> dict[str, Any]:
-    """Select and fill the one fixed email template for a completed pipeline run.
-
-    Every value interpolated into a subject or body is validated against the
-    same shape rules admission enforces, so free-form plan prose never reaches
-    the outbound channel — a plan only ever picks which fixed sentence is sent.
-    An outcome with no template is rejected instead of guessed at.
-
-    Every watcher template also carries the branch status table from the run's
-    retained status document (`report["status"]`), or a fixed line saying why it
-    is absent. A quiet day's subject is that document's summary and capture time.
-    Publish digests carry no table: the only status document a publish run can
-    reach is the one its dispatching watcher captured before the release, so the
-    next watcher digest reports the published state instead.
-    """
-    workflow = report.get("workflow")
-    require(workflow in {"watcher", "publish"}, "email digest workflow is unknown")
-    conclusion = report.get("conclusion")
-    require(isinstance(conclusion, str) and bool(conclusion), "email digest conclusion is missing")
-    run_url = report.get("runUrl", "")
-    require(run_url.startswith("https://github.com/"), "email digest run url is invalid")
-    repository = report.get("repository", "")
-    require(bool(EMAIL_REPOSITORY_RE.fullmatch(repository)), "email digest repository is invalid")
-
-    if workflow == "publish":
-        transaction = report.get("transaction")
-        version = ""
-        released = False
-        recorded = False
-        if transaction is not None:
-            require(isinstance(transaction, dict), "release transaction state must be an object")
-            version = transaction.get("version")
-            require(
-                isinstance(version, str) and bool(STABLE_VERSION_RE.fullmatch(version)),
-                "release transaction version is invalid",
-            )
-            released = transaction.get("released")
-            require(isinstance(released, bool), "release transaction released flag is invalid")
-            # State retained before the record flag existed carries none, which reads as
-            # a record that was not written.
-            recorded = transaction.get("recorded", False)
-            require(isinstance(recorded, bool), "release transaction recorded flag is invalid")
-            require(released or not recorded, "an unreleased transaction cannot have a recorded event")
-        # A publish job only succeeds after recording a released transaction, so a
-        # green run without one is inconsistent state, not a failed release.
-        require(
-            conclusion != "success" or released is True,
-            "a successful publish run must retain released transaction state",
-        )
-        if released and conclusion == "success" and "-" in version:
-            base = version.split("-")[0]
-            return _email(
-                "rebuild_published",
-                f"PHP {version} rebuild published",
-                f"The rebuild revision PHP {version} for macOS arm64, Linux x86_64, and Linux aarch64 "
-                f"is live and fresh public "
-                f"installs of it were verified: https://github.com/{repository}/releases/tag/{version}. "
-                f"Earlier PHP {base} releases stay published unchanged, and installs of the plain "
-                f"version {base} now resolve to this revision. {EMAIL_NEXT_WATCHER_SENTENCE}",
-                run_url=run_url,
-            )
-        if released and conclusion == "success":
-            return _email(
-                "release_published",
-                f"PHP {version} published",
-                f"The immutable PHP {version} release for macOS arm64, Linux x86_64, and Linux aarch64 "
-                f"is live and fresh public "
-                f"installs of it were verified: https://github.com/{repository}/releases/tag/{version}. "
-                f"{EMAIL_NEXT_WATCHER_SENTENCE}",
-                run_url=run_url,
-            )
-        if released and recorded:
-            # The release job reconciles an existing release even when the fresh build
-            # fails, and the next watcher run is dispatched after the record merged, so a
-            # run can finish the release and its record and still fail.
-            return _email(
-                "release_complete_run_failed",
-                f"PHP {version} published and recorded; run failed",
-                f"The PHP {version} release is live and its durable event record was completed, "
-                f"but the publish run still finished with conclusion '{conclusion}'. That happens "
-                "when another job failed around the finished release: the fresh build that "
-                "reconciling an existing release did not need, or starting the next watcher run, "
-                "which leaves any further due release to the next scheduled watcher run. The release itself "
-                "needs nothing; check the run if the failure recurs.",
-                run_url=run_url,
-            )
-        if released:
-            return _email(
-                "release_record_pending",
-                f"PHP {version} published; record recovery pending",
-                f"The PHP {version} release went live, but the publish run failed after publication, "
-                "so its durable event record is missing and no next watcher run was started. The next "
-                "scheduled watcher run recovers the record automatically; nothing needs doing unless "
-                "that recovery also fails.",
-                run_url=run_url,
-            )
-        return _email(
-            "publish_failed",
-            f"Publish failed{f' for PHP {version}' if version else ''}",
-            "The publish transaction stopped before any release went live, so nothing was "
-            "published and nothing needs rolling back. A critical GitHub issue has been filed "
-            "with the failing run; after the cause is fixed, the release re-runs through the "
-            "normal admitted path.",
-            run_url=run_url,
-        )
-
-    status_paragraph, status = _email_status(report)
-    if conclusion != "success":
-        return _email(
-            "watcher_failed",
-            f"Watcher run failed ({conclusion})",
-            f"The autorelease watcher run finished with conclusion '{conclusion}'. If the "
-            "failure was actionable, a critical GitHub issue has been filed and assigned. The "
-            "watcher is idempotent, so re-dispatching it after the cause is fixed is safe.",
-            status_paragraph,
-            run_url=run_url,
-        )
-    decision = report.get("decision")
-    require(isinstance(decision, dict), "a successful watcher run must supply its watch decision")
-    digest = decision.get("manifestDigest")
-    require(
-        isinstance(digest, str) and bool(SHA256_RE.fullmatch(digest)),
-        "watch decision manifest digest is invalid",
-    )
-    classified = decision.get("classify")
-    require(isinstance(classified, bool), "watch decision classify flag is invalid")
-    if not classified:
-        return _email(
-            "quiet_day",
-            f"{status['summary']} (checked {status_checked_label(status)})"
-            if status
-            else "Watcher: no upstream changes",
-            "The watcher captured fresh upstream evidence and it matches the last reviewed "
-            "capture, so nothing needed classifying and nothing was changed."
-            + (
-                " The php_bin_state change below is the commit that recorded that capture."
-                if status and status["changedCaptures"] == ["php_bin_state"]
-                else ""
-            ),
-            status_paragraph,
-            f"Evidence manifest: {digest}",
-            run_url=run_url,
-        )
-    plan = report.get("plan")
-    require(isinstance(plan, dict), "a successful classified watcher run must supply its admitted plan")
-    action = plan.get("action")
-    action_key = plan.get("actionKey")
-    require(
-        isinstance(action_key, str) and bool(ACTION_KEY_RE.fullmatch(action_key)),
-        "admitted plan action key is invalid",
-    )
-    allowed_prefixes = EMAIL_ACTION_KEY_PREFIXES.get(action)
-    require(
-        allowed_prefixes is None or action_key.split(":")[0] in allowed_prefixes,
-        "admitted plan action key does not match its action",
-    )
-    version = action_key.split(":")[1] if ":" in action_key else ""
-    publish_in_flight = report.get("publishInFlight", False)
-    implementation_in_flight = report.get("implementationInFlight", False)
-    require(isinstance(publish_in_flight, bool), "publish in flight flag is invalid")
-    require(isinstance(implementation_in_flight, bool), "implementation in flight flag is invalid")
-    if implementation_in_flight and action in EMAIL_HELD_ACTIONS:
-        return _email(
-            "held_for_implementation",
-            f"Watcher: {action_key} waits for the implementation in flight",
-            f"An implementation run was still active, so the watcher held {action_key}. "
-            "Nothing starts a watcher when an implementation ends, so the next scheduled watcher run (within 12 hours) "
-            "will capture fresh evidence and take whatever is due.",
-            status_paragraph,
-            run_url=run_url,
-        )
-    if publish_in_flight and action in EMAIL_HELD_ACTIONS:
-        return _email(
-            "held_for_publish",
-            f"Watcher: {action_key} waits for the publish in flight",
-            f"A publish run had not recorded its release when this run started, so the watcher "
-            f"admitted {action_key} but changed nothing on main and dispatched nothing. That "
-            "publish run starts the next watcher run once its release is recorded, and that run "
-            "takes whatever is due then; if the publish fails, the next scheduled run does.",
-            status_paragraph,
-            run_url=run_url,
-        )
-    if action == "recipe_rebuild" and "rebuildActionKeys" in plan:
-        keys = plan["rebuildActionKeys"]
-        require(
-            isinstance(keys, list)
-            and len(keys) >= 2
-            and keys[0] == action_key
-            and all(
-                isinstance(key, str) and key.startswith("recipe_rebuild:") and bool(ACTION_KEY_RE.fullmatch(key))
-                for key in keys
-            ),
-            "admitted plan rebuild keys are invalid",
-        )
-        revisions = [f"{key.split(':')[1]}-{key.split(':')[2]}" for key in keys]
-        return _email(
-            "recipe_rebuilds_started",
-            f"Watcher: {len(keys)} PHP rebuilds started ({', '.join(revisions)})",
-            f"The build recipe changed since the newest release of {len(keys)} maintained branches "
-            f"was published, so the watcher admitted their rebuild revisions in one batch: "
-            f"{', '.join(keys)}. One publish run was dispatched for each, and they run "
-            "concurrently; a separate email per revision confirms publication or reports the "
-            "failure. Every existing release stays published and unchanged.",
-            status_paragraph,
-            run_url=run_url,
-        )
-    if action == "recipe_rebuild":
-        revision = f"{version}-{action_key.split(':')[2]}"
-        return _email(
-            "recipe_rebuild_started",
-            f"Watcher: PHP {revision} rebuild started",
-            f"The build recipe changed since PHP {version} was last published, so the watcher "
-            f"admitted rebuild revision {revision} ({action_key}). The publish phase was "
-            "dispatched; a separate email confirms publication or reports the failure. Every "
-            f"existing PHP {version} release stays published and unchanged.",
-            status_paragraph,
-            run_url=run_url,
-        )
-    if action == "no_change":
-        return _email(
-            "no_change_reviewed",
-            "Watcher: evidence changed, no release needed"
-            + (f" ({status['summary'][0].lower()}{status['summary'][1:]})" if status else ""),
-            f"Upstream evidence changed and the classifier found it requires no "
-            f"release work ({action_key}). The reviewed evidence snapshot was recorded on main, "
-            "so tomorrow's run compares against today's state. The changed inputs are listed "
-            "below the table.",
-            status_paragraph,
-            f"Evidence manifest: {digest}",
-            run_url=run_url,
-        )
-    if action == "new_patch":
-        return _email(
-            "new_patch_started",
-            f"Watcher: PHP {version} release started",
-            f"Upstream published PHP {version} and the watcher admitted a release plan for it "
-            f"({action_key}). The implementation and publish phases were dispatched; a separate "
-            "email confirms publication or reports the failure.",
-            status_paragraph,
-            run_url=run_url,
-        )
-    if action == "new_branch":
-        return _email(
-            "new_branch_detected",
-            f"Watcher: new PHP branch {version} detected",
-            f"A new PHP branch was detected and admitted as {action_key}. Its first publication "
-            "proceeds automatically once mise-php records matching exact-commit readiness; until "
-            "then the watcher re-checks every 12 hours and mutates nothing.",
-            status_paragraph,
-            run_url=run_url,
-        )
-    if action == "branch_eol":
-        return _email(
-            "branch_eol_started",
-            f"Watcher: PHP {version} reached end of life",
-            f"The support policy retired PHP {version} ({action_key}). Support cleanup completes "
-            "automatically once mise-php records matching EOL readiness; published releases for "
-            "the branch stay immutable and installable.",
-            status_paragraph,
-            run_url=run_url,
-        )
-    if action in {"blocked", "needs_human"}:
-        return _email(
-            "watcher_attention",
-            f"Watcher needs attention ({action})",
-            f"The classifier stopped at '{action}' for {action_key} and mutated nothing. A "
-            "GitHub issue has been filed or updated with the exact evidence and the required "
-            "next step.",
-            status_paragraph,
-            run_url=run_url,
-        )
-    raise ControlError(f"no email template exists for action: {action}")
-
-
-def email_fallback(report: dict[str, Any], reason: str) -> dict[str, Any]:
-    """Render the last-resort digest for run state no template accepts.
-
-    The digest email must not go silent exactly when the pipeline does something
-    novel, so rejection by `email_digest` still produces a message. Only values
-    that revalidate here are interpolated; everything else is replaced with
-    'unknown', and the stated reason is this module's own rejection text. A
-    watcher fallback still carries the branch status table, or the fixed line
-    saying why it is absent, exactly as the templates do.
-    """
-    workflow = report.get("workflow")
-    if workflow not in {"watcher", "publish"}:
-        workflow = "unknown"
-    conclusion = report.get("conclusion")
-    if not isinstance(conclusion, str) or not re.fullmatch(r"[a-z_]{1,32}", conclusion):
-        conclusion = "unknown"
-    run_url = report.get("runUrl", "")
-    if not isinstance(run_url, str) or not run_url.startswith("https://github.com/"):
-        run_url = "unknown (see the Actions history)"
-    return _email(
-        "unexpected_state",
-        f"Pipeline outcome needs a look ({workflow}, {conclusion})",
-        f"A {workflow} run finished with conclusion '{conclusion}', but its retained state "
-        "matched no known outcome, so this summary is a fallback rather than a classification. "
-        f"The digest was rejected because: {reason}",
-        "Check the run and its retained artifacts directly. If this recurs for a legitimate "
-        "outcome, the digest template table needs a new case.",
-        *([_email_status(report)[0]] if workflow == "watcher" else []),
-        run_url=run_url,
-    )
 
 
 ACTION_FILENAME_MAP = str.maketrans({":": "-", "/": "-"})

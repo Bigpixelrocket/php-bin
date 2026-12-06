@@ -25,8 +25,6 @@ from autorelease.control import (
     ROOT,
     ControlError,
     canonical_json,
-    email_digest,
-    email_fallback,
     main as control_main,
     manifest_digest,
     recipe_identity_note,
@@ -419,7 +417,7 @@ class StatusDocumentValidationTests(unittest.TestCase):
             with self.subTest(document=document):
                 with self.assertRaises(ControlError) as raised:
                     validate_status_document(document)
-                # Rejection reasons reach an email, so they never repeat a value.
+                # Rejection reasons reach run logs, so they never repeat a value.
                 self.assertNotIn("curl evil", str(raised.exception))
                 self.assertNotIn("trust me", str(raised.exception))
 
@@ -458,97 +456,8 @@ def run_control(*argv: str) -> tuple[int, str]:
     return status, out.getvalue()
 
 
-class StatusEmailTests(unittest.TestCase):
-    BASE = {
-        "workflow": "watcher",
-        "conclusion": "success",
-        "runUrl": RUN_URL,
-        "repository": "bigpixelrocket/php-bin",
-    }
-
-    def setUp(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            run_dir, previous = status_run(pathlib.Path(scratch) / "run")
-            self.status = status_document(run_dir, previous, RUN_URL, {"8.4": IDENTITY, "8.5": IDENTITY})
-        self.quiet = {"classify": False, "manifestDigest": "sha256:" + "a" * 64}
-        self.changed = {"classify": True, "manifestDigest": "sha256:" + "a" * 64}
-
-    def test_quiet_day_subject_summarizes_state_and_body_carries_the_table(self):
-        message = email_digest({**self.BASE, "decision": self.quiet, "status": self.status})
-        self.assertEqual("quiet_day", message["template"])
-        self.assertEqual(
-            "[php-bin autorelease] All 2 branches current (checked 2026-10-17 09:25 UTC)", message["subject"]
-        )
-        self.assertIn(status_block(self.status), message["body"])
-        self.assertIn("In progress: none   Rebuilds due: none   Changed inputs: none", message["body"])
-        self.assertTrue(message["body"].endswith(f"Run: {RUN_URL}"))
-
-    def test_quiet_day_names_its_own_evidence_commit(self):
-        status = {**self.status, "changedCaptures": ["php_bin_state"]}
-        message = email_digest({**self.BASE, "decision": self.quiet, "status": status})
-        self.assertIn("The php_bin_state change below is the commit that recorded that capture.", message["body"])
-        self.assertIn("Changed inputs: php_bin_state", message["body"])
-        message = email_digest({**self.BASE, "decision": self.quiet, "status": self.status})
-        self.assertNotIn("recorded that capture", message["body"])
-
-    def test_fallback_digest_keeps_the_watcher_table(self):
-        message = email_fallback({**self.BASE, "status": self.status}, "no email template exists for action: publish")
-        self.assertEqual("unexpected_state", message["template"])
-        self.assertIn(status_block(self.status), message["body"])
-        message = email_fallback(self.BASE, "no email template exists for action: publish")
-        self.assertIn("Branch status: unavailable; this run retained no status document.", message["body"])
-        message = email_fallback({**self.BASE, "workflow": "publish", "status": self.status}, "rejected")
-        self.assertNotIn("Branch status", message["body"])
-
-    def test_every_watcher_template_carries_the_table_and_publish_does_not(self):
-        plans = (
-            {"action": "no_change", "actionKey": "no_change:" + "0" * 16},
-            {"action": "new_patch", "actionKey": "new_patch:8.5.12"},
-            {"action": "new_branch", "actionKey": "new_branch:8.6"},
-            {"action": "branch_eol", "actionKey": "branch_eol:8.1:2026-12-31"},
-            {"action": "recipe_rebuild", "actionKey": "recipe_rebuild:8.5.11:4"},
-            {"action": "blocked", "actionKey": "source_unhealthy:" + "b" * 16},
-        )
-        reports = [{**self.BASE, "decision": self.changed, "plan": plan, "status": self.status} for plan in plans]
-        reports += [
-            {**self.BASE, "decision": self.quiet, "status": self.status},
-            {**self.BASE, "conclusion": "failure", "status": self.status},
-        ]
-        table = status_block(self.status)
-        for report in reports:
-            with self.subTest(plan=report.get("plan"), conclusion=report["conclusion"]):
-                self.assertIn(table, email_digest(report)["body"])
-        message = email_digest(
-            {**self.BASE, "decision": self.changed, "plan": plans[0], "status": self.status}
-        )
-        self.assertEqual(
-            "[php-bin autorelease] Watcher: evidence changed, no release needed (all 2 branches current)",
-            message["subject"],
-        )
-        published = email_digest(
-            {**self.BASE, "workflow": "publish", "transaction": {"released": True, "version": "8.5.12"}, "status": self.status}
-        )
-        self.assertNotIn("Branch status", published["body"])
-
-    def test_missing_or_rejected_status_keeps_the_template_with_a_fixed_line(self):
-        cases = (
-            ({}, "Branch status: unavailable; this run retained no status document."),
-            ({"statusUnreadable": True}, "Branch status: unavailable; the retained status document is not valid JSON."),
-            (
-                {"status": {**self.status, "summary": "All good <script>"}},
-                "Branch status: unavailable; the retained status document was rejected "
-                "(status summary does not match its branches).",
-            ),
-        )
-        for extra, line in cases:
-            with self.subTest(line=line):
-                message = email_digest({**self.BASE, "decision": self.quiet, **extra})
-                self.assertEqual("quiet_day", message["template"])
-                self.assertEqual("[php-bin autorelease] Watcher: no upstream changes", message["subject"])
-                self.assertIn(line, message["body"])
-                self.assertNotIn("<script>", message["body"])
-
-    def test_cli_publishes_the_document_and_the_digest_reads_it_back(self):
+class StatusCliTests(unittest.TestCase):
+    def test_cli_publishes_the_document_and_its_page(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)
             run_dir, previous = status_run(root / "run")
@@ -568,31 +477,6 @@ class StatusEmailTests(unittest.TestCase):
                 "--run-url", RUN_URL, "--recipe-commit", "main", "--output", str(root / "other"),
             )
             self.assertEqual(1, status)
-            digest_args = [
-                "email-digest", "--workflow", "watcher", "--conclusion", "success",
-                "--run-url", RUN_URL, "--repository", "bigpixelrocket/php-bin",
-                "--decision", str(run_dir / "watch-decision.json"),
-                "--plan", str(run_dir / "autorelease-plan.json"),
-            ]
-            status, output = run_control(*digest_args, "--status", str(root / "site/status.json"))
-            self.assertEqual(0, status)
-            self.assertEqual("All 2 branches current (checked 2026-10-17 09:25 UTC)", json.loads(output)["subject"].split("] ", 1)[1])
-            # Run state that matches no template still sends the fallback, table included.
-            (root / "decision.json").write_bytes(b"\xff\xfe{")
-            status, output = run_control(
-                *digest_args[:-2], "--decision", str(root / "decision.json"), "--status", str(root / "site/status.json")
-            )
-            self.assertEqual(0, status)
-            self.assertEqual("unexpected_state", json.loads(output)["template"])
-            self.assertIn("Branch status at 2026-10-17 09:25 UTC:", json.loads(output)["body"])
-            # A status document that is not JSON, or not even UTF-8, only loses the table.
-            for corrupt in (b"{not json", b"\xff\xfe{"):
-                (root / "site/status.json").write_bytes(corrupt)
-                status, output = run_control(*digest_args, "--status", str(root / "site/status.json"))
-                with self.subTest(corrupt=corrupt):
-                    self.assertEqual(0, status)
-                    self.assertEqual("quiet_day", json.loads(output)["template"])
-                    self.assertIn("is not valid JSON", json.loads(output)["body"])
 
 
 class StatusWorkflowTests(unittest.TestCase):
@@ -616,7 +500,7 @@ class StatusWorkflowTests(unittest.TestCase):
 
         deploy = jobs["publish-status"]
         self.assertEqual("investigate", deploy["needs"])
-        # A Pages outage cannot turn the digest of a healthy run into a failure.
+        # A Pages outage cannot turn a healthy run into a failure.
         self.assertIs(True, deploy["continue-on-error"])
         self.assertEqual({"contents": "read", "pages": "write", "id-token": "write"}, deploy["permissions"])
         self.assertIn("github.ref == 'refs/heads/main'", deploy["if"])
@@ -630,10 +514,6 @@ class StatusWorkflowTests(unittest.TestCase):
             [name for name, job in jobs.items() if "pages" in (job.get("permissions") or {})],
         )
         self.assertEqual(["investigate", "coordinate"], jobs["notify-failure"]["needs"])
-
-        email = load_workflow(workflows / "autorelease-email.yml")["jobs"]["digest"]["steps"]
-        render = next(step for step in email if step.get("name") == "Render the deterministic digest")
-        self.assertIn("--status email-run/state/status/status.json", render["run"])
 
     def test_configuration_and_snapshot_cover_the_pages_site(self):
         configure = (ROOT / "scripts/configure-github-autorelease").read_text()

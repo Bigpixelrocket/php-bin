@@ -11,7 +11,7 @@ read this document.
 A capture that is unhealthy or does not have its reviewed shape is never guessed
 from: the values it would supply are null, the branch reads `unknown`, and the
 capture is named in `captureHealth`. The document is validated against its exact
-shape before it is returned, so the email digest and the published page only ever
+shape before it is returned, so the published page and the `status` CLI only ever
 render values that passed the same rules.
 """
 
@@ -354,7 +354,7 @@ def status_document(
 def status_page(document: dict[str, Any]) -> str:
     """Render the human-readable page published beside `status.json`.
 
-    It shows the same fixed-format table as the email digest. Every value has already
+    It shows the same fixed-format table the `status` CLI prints. Every value has already
     passed `validate_status_document`, and is escaped as HTML regardless.
     """
     validate_status_document(document)

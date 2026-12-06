@@ -258,8 +258,8 @@ Both install jobs pass their read-only token to `mise-php`, whose GitHub API
 reads would otherwise be rate limited, and restore no mise cache. Every
 artifact a job retains is named per run attempt, so rerunning a failed job
 never collides with what an earlier attempt kept, and the transaction state
-the failure notification and the email digest read is taken from the newest
-attempt that retained one. That state records whether the event record is on
+the failure notification reads is taken from the newest attempt that retained
+one. That state records whether the event record is on
 main by reading main itself whenever the attempt did not merge it, so a
 failed rerun after an earlier merge still reports the record as complete.
 
@@ -283,41 +283,6 @@ Failures use one deduplicated issue per action key, assigned to the username in
 `AUTORELEASE_OWNER`. Only a meaningful state, evidence, fingerprint, required
 action, or final-result change adds a comment. Critical failures stop mutation.
 GitHub Actions failure email is an independent fallback.
-
-`Autorelease email digest` additionally sends one fixed-template TL;DR email
-after every completed watcher or publish run attempt, including quiet healthy
-days, so silence stops being ambiguous between "no change" and "the schedule
-stopped". Both workflows call the digest workflow from their own last job,
-with the conclusion their other jobs reached, and nothing else starts it.
-GitHub starts no `workflow_run` for a run `GITHUB_TOKEN` started: the watcher
-starts every publish run that way, and every recorded release starts the next
-watcher run that way (see [Chained runs](#chained-runs)). A `workflow_run`
-route would therefore miss those runs and, beside the calls, email the others
-twice, so it is not used. A scheduled run, a person's dispatch, and a chained
-run each send exactly one digest. The watcher leaves its Pages deployment out
-of that conclusion, because a failed deployment never turns the run red.
-The template is selected by `email-digest` in `autorelease/control.py` from
-retained run state alone and delivered through Resend; no free-form plan prose
-reaches the outbound channel, and the workflow skips quietly until the
-`RESEND_API_KEY` secret and the email variables exist. Run state that matches
-no template — including a corrupt retained artifact — still sends a fallback
-summary naming the exact rejection reason, so the channel cannot go silent on
-precisely the runs that need a look. Delivery retries transient Resend errors
-under one idempotency key per run attempt; a delivery that still fails fails
-the digest job, and with it the watcher or publish run, because a red run is
-the only report left when the channel is down. Rerunning that run's failed jobs sends
-the digest again without repeating any job that passed.
-Every watcher digest also carries the fixed-format branch table from that
-run's status document (see [Branch status](#branch-status)), followed by one
-line naming in-progress work, the selected rebuild, and the captures whose
-digest changed, so an "evidence changed" email says what changed. A quiet
-day's subject is the document's summary and capture time, such as `All 4
-branches current (checked 2026-10-17 09:25 UTC)`. A missing or rejected
-document replaces the table with a fixed line saying why, and the template is
-still sent. Publish digests carry no table: the only status document a publish
-run can reach is the one its watcher captured before the release, so the next
-watcher digest reports the published state. The digest job logs the rendered
-subject and body.
 
 There is no repair phase. A failed classification input, admission, sealing,
 validation, build, or merge stops that run and raises the deduplicated owner
@@ -375,10 +340,8 @@ the watcher by hand stays safe but is no longer how a cascade drains.
   keeps one pending run per group and cancels the older pending one when
   another arrives. Watcher runs take no inputs and capture everything afresh,
   so the run that remains does exactly what the replaced one would have done.
-  A replaced run never started a job, so it captured nothing and sends no
-  digest; the run that replaced it reports that work. Only `workflow_run` could
-  reach a run that never started, and it would miss a replaced chained run
-  while emailing every other run a second time beside the calls.
+  A replaced run never started a job, so it captured nothing; the run that
+  replaced it does that work.
 - A watcher run that starts while a publish run has not yet completed its
   `Record the verified release` job moves nothing on main and dispatches
   nothing: `route-watch-action` returns `deferred_to_publish_in_flight` for
@@ -390,17 +353,16 @@ the watcher by hand stays safe but is no longer how a cascade drains.
   its record pull request. The publish starts the run that takes the work once
   it succeeds, and a failed one leaves the work and any missing record to the
   next scheduled run. Only watcher runs dispatch publish runs, and they never
-  overlap, so the investigation reads this before it captures and retains the
-  answer in `publish-in-flight.json`. One watcher run may dispatch several
+  overlap, so the investigation reads this before it captures and exposes the
+  answer as its `publish_in_flight` job output. One watcher run may dispatch several
   publish runs at once, the members of one rebuild batch; the set the next run
   reads still only shrinks. Classification, admission, and
-  notifications still run as usual, and the digest of such a run says it held
-  the admitted action back.
+  notifications still run as usual.
 - The same investigation holds those routes and record recovery while any
   `autorelease-implement.yml` run is unfinished. A lifecycle implementation
   can write to main, so even a different action would start from a base the
-  implementation can move. The watcher retains `implementationInFlight` in
-  `publish-in-flight.json` for the digest and skips lifecycle announcements
+  implementation can move. The watcher exposes that answer as its
+  `implementation_in_flight` job output and skips lifecycle announcements
   during the hold. Nothing starts a watcher when an implementation ends, so
   the next scheduled watcher run (within 12 hours) takes whatever is due.
   Implementation runs also share their own `php-autorelease-implementation`
@@ -493,7 +455,7 @@ stay null rather than guessed. The document also names the run, its trigger,
 the admitted action, every in-progress action key, the selected rebuild, and
 the captures whose digest differs from the reviewed snapshot. It is validated
 against its exact shape when written and again whenever it is read back, so
-every rendered value passed the same rules as the email templates.
+every value the page renders passed those rules.
 
 The watcher publishes the document to GitHub Pages, at
 `https://bigpixelrocket.github.io/php-bin/status.json` beside a human-readable
@@ -512,9 +474,9 @@ and `id-token: write`, deploys it with `actions/deploy-pages`, runs no
 repository code, and runs only for `refs/heads/main`, which the `github-pages`
 environment enforces again. The derivation can never fail the investigation,
 so a status defect cannot hold back a release, and a run without a document
-still sends its digest. A failed deployment leaves the previous run's document
-in place without failing the run, so the digest still reports the day's real
-outcome; the stale `checkedAt` below is what reveals it.
+leaves the published page as it was. A failed deployment leaves the previous
+run's document in place without failing the run, so the run still reports the
+day's real outcome; the stale `checkedAt` below is what reveals it.
 
 Dashboards should read `status.json` and alert when `checkedAt` is older than
 about 24 hours: the watcher runs every 12 hours and GitHub can delay a

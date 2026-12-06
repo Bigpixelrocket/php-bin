@@ -808,20 +808,6 @@ class Verifier:
         recovery = notification_decision({**changed_event, "failureFingerprint": "recovered"}, {"fingerprint": comment["fingerprint"]})
         close = notification_decision({**changed_event, "state": "complete", "finalResult": "passed"}, {"fingerprint": recovery["fingerprint"]})
         assert_true([create["action"], same["action"], comment["action"], recovery["action"], close["action"]] == ["create", "none", "comment", "comment", "comment_and_close"], "notification transitions are not deduplicated")
-        # Each pipeline run reaches the digest through its own last job alone. A
-        # workflow_run route would miss every run GITHUB_TOKEN started and email the
-        # others a second time.
-        email_document = load_workflow(PHP_ROOT / ".github/workflows/autorelease-email.yml")
-        email_triggers = email_document.get("on") or email_document.get("true") or {}
-        assert_true(set(email_triggers) == {"workflow_call"}, "the email digest has a route other than its callers")
-        for name, workflow in (("autorelease-watch.yml", "watcher"), ("autorelease-publish.yml", "publish")):
-            caller = load_workflow(PHP_ROOT / ".github/workflows" / name).get("jobs", {}).get("email", {})
-            assert_true(
-                caller.get("uses") == "./.github/workflows/autorelease-email.yml"
-                and caller.get("if") == "always()"
-                and (caller.get("with") or {}).get("workflow") == workflow,
-                f"{name} does not email exactly one digest per run",
-            )
         (directory / "notifications.json").write_bytes(canonical_json({"create": create, "same": same, "comment": comment, "recovery": recovery, "close": close}))
         return ["notifications.json"]
 
