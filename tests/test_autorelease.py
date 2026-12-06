@@ -37,8 +37,6 @@ from autorelease.control import (
     release_is_newest,
     release_recipe_identity,
     validate_recipe_rebuild_evidence,
-    email_digest,
-    email_fallback,
     evidence_sources,
     fetch_url,
     load_plan_evidence,
@@ -1572,327 +1570,6 @@ class AutoreleaseControlTests(unittest.TestCase):
             with self.assertRaisesRegex(ControlError, "digest mismatch"):
                 release_transition(verified, "publishing", root, digests)
 
-    def test_email_digest_selects_one_fixed_template_per_outcome(self):
-        digest = "sha256:" + "a" * 64
-        base = {
-            "workflow": "watcher",
-            "conclusion": "success",
-            "runUrl": "https://github.com/bigpixelrocket/php-bin/actions/runs/1",
-            "repository": "bigpixelrocket/php-bin",
-        }
-        changed = {"classify": True, "manifestDigest": digest}
-        cases = (
-            ({**base, "conclusion": "failure"}, "watcher_failed", "conclusion 'failure'"),
-            (
-                {**base, "decision": {"classify": False, "manifestDigest": digest}},
-                "quiet_day",
-                "nothing needed classifying",
-            ),
-            (
-                {**base, "decision": changed, "plan": {"action": "no_change", "actionKey": "no_change:" + "0" * 16}},
-                "no_change_reviewed",
-                digest,
-            ),
-            (
-                {**base, "decision": changed, "plan": {"action": "new_patch", "actionKey": "new_patch:8.5.9"}},
-                "new_patch_started",
-                "PHP 8.5.9 release started",
-            ),
-            (
-                {**base, "decision": changed, "plan": {"action": "new_branch", "actionKey": "new_branch:8.6"}},
-                "new_branch_detected",
-                "mise-php records matching exact-commit readiness",
-            ),
-            (
-                {**base, "decision": changed, "plan": {"action": "branch_eol", "actionKey": "branch_eol:8.1:2026-12-31"}},
-                "branch_eol_started",
-                "PHP 8.1 reached end of life",
-            ),
-            (
-                {**base, "decision": changed, "plan": {"action": "recipe_rebuild", "actionKey": "recipe_rebuild:8.5.9:2"}},
-                "recipe_rebuild_started",
-                "PHP 8.5.9-2 rebuild started",
-            ),
-            (
-                {**base, "workflow": "publish", "transaction": {"released": True, "version": "8.5.9-2"}},
-                "rebuild_published",
-                "installs of the plain version 8.5.9 now resolve to this revision",
-            ),
-            (
-                {**base, "decision": changed, "plan": {"action": "needs_human", "actionKey": "policy_failure:" + "b" * 8}},
-                "watcher_attention",
-                "needs_human",
-            ),
-            (
-                {**base, "workflow": "publish", "transaction": {"released": True, "version": "8.5.9"}},
-                "release_published",
-                "releases/tag/8.5.9",
-            ),
-            # A run that held its admitted work for a publish in flight says so rather than
-            # claiming the dispatch or record it withheld.
-            *(
-                (
-                    {**base, "decision": changed, "plan": {"action": action, "actionKey": key}, "publishInFlight": True},
-                    "held_for_publish",
-                    f"admitted {key} but changed nothing on main and dispatched nothing",
-                )
-                for action, key in (
-                    ("new_patch", "new_patch:8.5.9"),
-                    ("recipe_rebuild", "recipe_rebuild:8.5.9:2"),
-                    ("new_branch", "new_branch:8.6"),
-                    ("branch_eol", "branch_eol:8.1:2026-12-31"),
-                    ("no_change", "no_change:" + "0" * 16),
-                )
-            ),
-            (
-                {**base, "decision": changed, "plan": {"action": "needs_human", "actionKey": "policy_failure:" + "b" * 8},
-                 "publishInFlight": True},
-                "watcher_attention",
-                "needs_human",
-            ),
-            (
-                {**base, "decision": changed, "plan": {"action": "new_patch", "actionKey": "new_patch:8.5.9"},
-                 "publishInFlight": False},
-                "new_patch_started",
-                "PHP 8.5.9 release started",
-            ),
-            # Only a successful publish run has started the next watcher run.
-            (
-                {**base, "workflow": "publish", "transaction": {"released": True, "version": "8.5.9"}},
-                "release_published",
-                "The next watcher run was started",
-            ),
-            (
-                {**base, "workflow": "publish", "transaction": {"released": True, "version": "8.5.9-2"}},
-                "rebuild_published",
-                "The next watcher run was started",
-            ),
-            (
-                {
-                    **base,
-                    "workflow": "publish",
-                    "conclusion": "failure",
-                    "transaction": {"released": True, "version": "8.5.9"},
-                },
-                "release_record_pending",
-                "no next watcher run was started",
-            ),
-            (
-                {
-                    **base,
-                    "workflow": "publish",
-                    "conclusion": "failure",
-                    "transaction": {"released": True, "recorded": True, "version": "8.5.9"},
-                },
-                "release_complete_run_failed",
-                "starting the next watcher run",
-            ),
-            (
-                {
-                    **base,
-                    "workflow": "publish",
-                    "conclusion": "failure",
-                    "transaction": {"released": True, "version": "8.5.9"},
-                },
-                "release_record_pending",
-                "recovers the record",
-            ),
-            (
-                {
-                    **base,
-                    "workflow": "publish",
-                    "conclusion": "failure",
-                    "transaction": {"released": True, "recorded": True, "version": "8.5.9"},
-                },
-                "release_complete_run_failed",
-                "durable event record was completed",
-            ),
-            (
-                {
-                    **base,
-                    "workflow": "publish",
-                    "conclusion": "failure",
-                    "transaction": {"released": True, "recorded": False, "version": "8.5.9"},
-                },
-                "release_record_pending",
-                "recovers the record",
-            ),
-            (
-                {
-                    **base,
-                    "workflow": "publish",
-                    "conclusion": "failure",
-                    "transaction": {"released": False, "version": "8.5.9"},
-                },
-                "publish_failed",
-                "Publish failed for PHP 8.5.9",
-            ),
-            ({**base, "workflow": "publish", "conclusion": "failure"}, "publish_failed", "Publish failed"),
-        )
-        for report, template, needle in cases:
-            with self.subTest(template=template):
-                message = email_digest(report)
-                self.assertEqual(template, message["template"])
-                self.assertTrue(message["subject"].startswith("[php-bin autorelease] "))
-                self.assertIn(needle, message["subject"] + "\n" + message["body"])
-                self.assertIn(base["runUrl"], message["body"])
-
-    def test_email_digest_rejects_unroutable_or_unvalidated_run_state(self):
-        digest = "sha256:" + "a" * 64
-        base = {
-            "workflow": "watcher",
-            "conclusion": "success",
-            "runUrl": "https://github.com/bigpixelrocket/php-bin/actions/runs/1",
-            "repository": "bigpixelrocket/php-bin",
-        }
-        changed = {"classify": True, "manifestDigest": digest}
-        rejected = (
-            {**base, "workflow": "consumer"},
-            {**base, "runUrl": "https://example.invalid/run"},
-            {**base, "repository": "php-bin"},
-            base,
-            {**base, "decision": {"classify": False, "manifestDigest": "sha256:short"}},
-            {**base, "decision": {"classify": False, "manifestDigest": None}},
-            {**base, "decision": {"manifestDigest": "sha256:" + "a" * 64}},
-            {**base, "decision": {"classify": 1, "manifestDigest": "sha256:" + "a" * 64}},
-            {**base, "decision": changed},
-            {**base, "decision": changed, "plan": {"action": "new_patch", "actionKey": "new_patch:8.5.9; rm -rf"}},
-            {**base, "decision": changed, "plan": {"action": "new_patch", "actionKey": None}},
-            {**base, "decision": changed, "plan": {"action": "new_patch", "actionKey": "repair:8.5.9:deadbeef"}},
-            {**base, "decision": changed, "plan": {"action": "recipe_rebuild", "actionKey": "new_patch:8.5.9"}},
-            {**base, "decision": changed, "plan": {"action": "publish", "actionKey": "new_patch:8.5.9"}},
-            # Retired model-era actions have no template left.
-            {**base, "decision": changed, "plan": {"action": "repair", "actionKey": "repair:8.5.9:deadbeef"}},
-            {**base, "decision": changed, "plan": {"action": "reconcile_partial", "actionKey": "new_patch:8.5.9"}},
-            {**base, "workflow": "publish", "transaction": {"released": True, "version": "main"}},
-            {**base, "workflow": "publish"},
-            {**base, "workflow": "publish", "transaction": {"released": False, "version": "8.5.9"}},
-            {
-                **base,
-                "workflow": "publish",
-                "conclusion": "failure",
-                "transaction": {"released": "true", "version": "8.5.9"},
-            },
-            {
-                **base,
-                "workflow": "publish",
-                "conclusion": "failure",
-                "transaction": {"released": True, "version": None},
-            },
-            {
-                **base,
-                "workflow": "publish",
-                "conclusion": "failure",
-                "transaction": {"released": True, "recorded": "true", "version": "8.5.9"},
-            },
-            # An event record cannot complete for a release that never went live.
-            {
-                **base,
-                "workflow": "publish",
-                "conclusion": "failure",
-                "transaction": {"released": False, "recorded": True, "version": "8.5.9"},
-            },
-        )
-        for report in rejected:
-            with self.subTest(report=report):
-                with self.assertRaises(ControlError):
-                    email_digest(report)
-
-    def test_email_fallback_summarizes_unclassifiable_state_with_revalidated_values(self):
-        report = {
-            "workflow": "watcher",
-            "conclusion": "success",
-            "runUrl": "https://github.com/bigpixelrocket/php-bin/actions/runs/1",
-            "repository": "bigpixelrocket/php-bin",
-        }
-        message = email_fallback(report, "no email template exists for action: publish")
-        self.assertEqual("unexpected_state", message["template"])
-        self.assertIn("(watcher, success)", message["subject"])
-        self.assertIn("no email template exists for action: publish", message["body"])
-        self.assertIn(report["runUrl"], message["body"])
-        # Values that fail revalidation are replaced, never interpolated.
-        hostile = {
-            "workflow": "consumer",
-            "conclusion": "FAILURE; curl evil",
-            "runUrl": "https://example.invalid/run",
-        }
-        message = email_fallback(hostile, "email digest workflow is unknown")
-        self.assertIn("(unknown, unknown)", message["subject"])
-        self.assertNotIn("consumer", message["body"])
-        self.assertNotIn("curl evil", message["body"])
-        self.assertNotIn("example.invalid", message["body"])
-
-    def test_email_digest_cli_falls_back_instead_of_failing(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            root = pathlib.Path(scratch)
-            (root / "watch-decision.json").write_text(
-                json.dumps({"classify": True, "manifestDigest": "sha256:" + "a" * 64})
-            )
-            (root / "autorelease-plan.json").write_text("{not json")
-            status, output = run_control(
-                "email-digest",
-                "--workflow",
-                "watcher",
-                "--conclusion",
-                "success",
-                "--run-url",
-                "https://github.com/bigpixelrocket/php-bin/actions/runs/1",
-                "--repository",
-                "bigpixelrocket/php-bin",
-                "--decision",
-                str(root / "watch-decision.json"),
-                "--plan",
-                str(root / "autorelease-plan.json"),
-            )
-            self.assertEqual(0, status)
-            self.assertEqual("unexpected_state", json.loads(output)["template"])
-
-    def test_email_digest_cli_reads_the_retained_publish_in_flight_state(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            root = pathlib.Path(scratch)
-            (root / "watch-decision.json").write_text(
-                json.dumps({"classify": True, "manifestDigest": "sha256:" + "a" * 64})
-            )
-            (root / "autorelease-plan.json").write_text(
-                json.dumps({"action": "recipe_rebuild", "actionKey": "recipe_rebuild:8.5.9:2"})
-            )
-            flag = root / "publish-in-flight.json"
-
-            def template():
-                status, output = run_control(
-                    "email-digest", "--workflow", "watcher", "--conclusion", "success",
-                    "--run-url", "https://github.com/bigpixelrocket/php-bin/actions/runs/1",
-                    "--repository", "bigpixelrocket/php-bin",
-                    "--decision", str(root / "watch-decision.json"),
-                    "--plan", str(root / "autorelease-plan.json"),
-                    "--publish-in-flight", str(flag),
-                )
-                self.assertEqual(0, status)
-                return json.loads(output)["template"]
-
-            # A run that retained no flag, like any run before it existed, is not held.
-            self.assertEqual("recipe_rebuild_started", template())
-            flag.write_text('{"schemaVersion":1,"publishInFlight":false}\n')
-            self.assertEqual("recipe_rebuild_started", template())
-            flag.write_text('{"schemaVersion":1,"publishInFlight":true}\n')
-            self.assertEqual("held_for_publish", template())
-            for publish_in_flight in (False, True):
-                flag.write_text(json.dumps({
-                    "schemaVersion": 1,
-                    "publishInFlight": publish_in_flight,
-                    "implementationInFlight": True,
-                }))
-                self.assertEqual("held_for_implementation", template())
-            flag.write_text('{"schemaVersion":1,"publishInFlight":false,"implementationInFlight":false}\n')
-            self.assertEqual("recipe_rebuild_started", template())
-            # A flag of any other shape is reported, never read as either answer.
-            for corrupt in ('{"schemaVersion":1,"publishInFlight":"true"}', '{"publishInFlight":true}',
-                            '{"schemaVersion":1,"publishInFlight":false,"implementationInFlight":"true"}',
-                            '{"schemaVersion":2,"publishInFlight":true}', "{not json"):
-                with self.subTest(corrupt=corrupt):
-                    flag.write_text(corrupt)
-                    self.assertEqual("unexpected_state", template())
-
     def test_notification_replay_is_deduplicated(self):
         event = {"actionKey": "new_patch:8.5.9", "state": "released"}
         first = notification_decision(event, None)
@@ -2795,138 +2472,6 @@ class AutoreleaseControlTests(unittest.TestCase):
             self.assertNotIn("commit", outputs)
             self.assertFalse((work / "gh.log").exists())
 
-    def test_every_pipeline_run_emails_its_own_digest_exactly_once(self):
-        from autorelease.verify import load_workflow
-
-        root = pathlib.Path(__file__).resolve().parents[1]
-        workflows = root / ".github/workflows"
-        email = load_workflow(workflows / "autorelease-email.yml")
-        # YAML 1.1 reads the bare `on` key as true.
-        triggers = email.get("on") or email["true"]
-        # GitHub starts no workflow_run for a run GITHUB_TOKEN started. The watcher starts
-        # every publish run that way and each successful publish starts the next watcher run
-        # that way, so a workflow_run route would leave those runs silent while emailing a
-        # scheduled or person-dispatched run through a second route. Calls are the only one.
-        self.assertEqual({"workflow_call"}, set(triggers))
-        call = triggers["workflow_call"]
-        self.assertEqual({"run_id", "run_attempt", "workflow", "conclusion"}, set(call["inputs"]))
-        self.assertTrue(all(spec["required"] and spec["type"] == "string" for spec in call["inputs"].values()))
-        self.assertEqual({"RESEND_API_KEY": {"required": False}}, call["secrets"])
-        digest = email["jobs"]["digest"]
-        self.assertNotIn("workflow_run", json.dumps(email))
-        self.assertEqual("${{ inputs.run_id }}", digest["env"]["RUN_ID"])
-        self.assertEqual("${{ inputs.conclusion }}", digest["env"]["RUN_CONCLUSION"])
-        self.assertIn("autorelease-email-${{ inputs.run_id }}", digest["concurrency"]["group"])
-        # An unconfigured repository still skips quietly.
-        gate = next(step for step in digest["steps"] if step.get("name") == "Decide whether delivery is configured")
-        self.assertIn('-n "$RESEND_API_KEY"', gate["run"])
-        # The secret is scoped to the two steps that read it, never to the whole job.
-        self.assertNotIn("RESEND_API_KEY", digest["env"])
-        self.assertEqual(
-            ["Decide whether delivery is configured", "Send the digest through Resend"],
-            [step.get("name") for step in digest["steps"] if "RESEND_API_KEY" in (step.get("env") or {})],
-        )
-        # Retries reuse one idempotency key per workflow, run, and attempt, so none can send
-        # twice and a watcher digest never collides with a publish digest.
-        send = next(step for step in digest["steps"] if step.get("name") == "Send the digest through Resend")
-        self.assertIn("--retry 3", send["run"])
-        self.assertIn('--header "Idempotency-Key: php-bin-$WORKFLOW-$RUN_ID-$RUN_ATTEMPT"', send["run"])
-        self.assertEqual("${{ steps.state.outputs.workflow }}", send["env"]["WORKFLOW"])
-
-        # The download step names exactly the state each caller retains and refuses any
-        # other caller before downloading anything.
-        download = next(step for step in digest["steps"] if step.get("name") == "Download the retained run state")
-        with tempfile.TemporaryDirectory() as temporary:
-            work = pathlib.Path(temporary)
-            (work / "bin").mkdir()
-            (work / "bin/gh").write_text('#!/usr/bin/env bash\necho "$*" >> "$FAKE_LOG"\nexit 1\n')
-            (work / "bin/gh").chmod(0o755)
-
-            def run_download(workflow, attempt="2"):
-                output = work / "output.txt"
-                output.write_text("")
-                (work / "gh.log").write_text("")
-                result = subprocess.run(
-                    ["bash", "-eo", "pipefail", "-c", download["run"].replace("${{ github.repository }}", "o/r")],
-                    cwd=work, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                    env={**os.environ, "PATH": f"{work / 'bin'}:{os.environ['PATH']}", "FAKE_LOG": str(work / "gh.log"),
-                         "GITHUB_OUTPUT": str(output), "CALLED_WORKFLOW": workflow, "RUN_ID": "77", "RUN_ATTEMPT": attempt},
-                )
-                names = re.findall(r"--name (\S+)", (work / "gh.log").read_text())
-                return result, output.read_text(), names
-
-            result, output, names = run_download("watcher")
-            self.assertEqual(0, result.returncode, result.stderr)
-            self.assertEqual("workflow=watcher\n", output)
-            self.assertEqual(["autorelease-investigation-77"], names)
-            result, output, names = run_download("publish")
-            self.assertEqual(0, result.returncode, result.stderr)
-            self.assertEqual("workflow=publish\n", output)
-            self.assertEqual(["release-transaction-state-77-2", "release-transaction-state-77-1"], names)
-            for unrouted in ("", "implement", "PHP autorelease watcher"):
-                result, output, names = run_download(unrouted)
-                self.assertNotEqual(0, result.returncode, unrouted)
-                self.assertIn("unrouted calling workflow", result.stderr)
-                self.assertEqual([], names)
-
-        callers = {
-            path.name: [
-                name for name, job in (load_workflow(path).get("jobs") or {}).items()
-                if job.get("uses") == "./.github/workflows/autorelease-email.yml"
-            ]
-            for path in workflows.glob("*.yml")
-        }
-        self.assertEqual(
-            {"autorelease-publish.yml": ["email"], "autorelease-watch.yml": ["email"]},
-            {name: jobs for name, jobs in callers.items() if jobs},
-        )
-        conclusion = (
-            "${{ contains(needs.*.result, 'failure') && 'failure' || "
-            "contains(needs.*.result, 'cancelled') && 'cancelled' || 'success' }}"
-        )
-        for name, workflow, expected_needs in (
-            ("autorelease-publish.yml", "publish", None),
-            # The Pages deployment never turns a run red, so it must not turn the digest
-            # into a watcher failure either.
-            ("autorelease-watch.yml", "watcher", {"investigate", "coordinate", "notify-failure"}),
-        ):
-            with self.subTest(caller=name):
-                document = load_workflow(workflows / name)
-                jobs = document["jobs"]
-                caller = jobs["email"]
-                # Nothing about the trigger or the actor gates the digest, so a scheduled
-                # run, a person's dispatch, and a run another workflow dispatched with
-                # GITHUB_TOKEN each send exactly this one.
-                self.assertEqual("always()", caller["if"])
-                self.assertEqual(expected_needs or set(jobs) - {"email"}, set(caller["needs"]))
-                self.assertEqual({"actions": "read", "contents": "read"}, caller["permissions"])
-                self.assertEqual({"RESEND_API_KEY": "${{ secrets.RESEND_API_KEY }}"}, caller["secrets"])
-                self.assertEqual(
-                    {
-                        "run_id": "${{ github.run_id }}",
-                        "run_attempt": "${{ github.run_attempt }}",
-                        "workflow": workflow,
-                        "conclusion": conclusion,
-                    },
-                    caller["with"],
-                )
-                if name == "autorelease-watch.yml":
-                    on = document.get("on") or document["true"]
-                    self.assertEqual({"schedule", "workflow_dispatch"}, set(on))
-                    self.assertEqual({"autorelease-investigation-${{ github.run_id }}"}, {
-                        step["with"]["name"]
-                        for step in jobs["investigate"]["steps"]
-                        if str(step.get("uses", "")).startswith("actions/upload-artifact@")
-                    })
-        # Every way a watcher run starts reaches the digest through the call alone.
-        for event, actor in (("schedule", "github-actions[bot]"), ("workflow_dispatch", "loadinglucian"),
-                             ("workflow_dispatch", "github-actions[bot]")):
-            with self.subTest(event=event, actor=actor):
-                routes = len(callers["autorelease-watch.yml"]) + (
-                    1 if "workflow_run" in triggers and actor != "github-actions[bot]" else 0
-                )
-                self.assertEqual(1, routes)
-
     def test_only_a_recorded_release_starts_the_next_watcher_run(self):
         from autorelease.verify import load_workflow
 
@@ -3025,8 +2570,6 @@ class AutoreleaseControlTests(unittest.TestCase):
                 results = outcome(failing, cancelled_at)
                 self.assertNotEqual("success", results["finalize"])
                 self.assertEqual("skipped", results["next-watcher"])
-                # The run still emails its one digest.
-                self.assertIn(results["email"], {"success", "failure"})
         self.assertEqual(["finalize"], needs_of(chain))
 
     def test_watcher_runs_find_unfinished_implementation_and_unrecorded_publish_runs(self):
@@ -3072,13 +2615,6 @@ class AutoreleaseControlTests(unittest.TestCase):
             self.assertIn('--publish-in-flight "$PUBLISH_IN_FLIGHT"', routed["run"])
             self.assertEqual("${{ needs.investigate.outputs.implementation_in_flight }}", routed["env"]["IMPLEMENTATION_IN_FLIGHT"])
             self.assertIn('--implementation-in-flight "$IMPLEMENTATION_IN_FLIGHT"', routed["run"])
-        # The flag is retained before the artifact upload and reaches the digest.
-        self.assertLess(names.index(step["name"]), names.index("Retain evidence and admitted plan"))
-        render = next(
-            item for item in load_workflow(workflows / "autorelease-email.yml")["jobs"]["digest"]["steps"]
-            if item.get("name") == "Render the deterministic digest"
-        )
-        self.assertIn("--publish-in-flight email-run/state/publish-in-flight.json", render["run"])
 
         recorded = {"jobs": [{"name": "Build exact patch", "status": "completed"},
                              {"name": "Record the verified release", "status": "completed"},
@@ -3093,7 +2629,6 @@ class AutoreleaseControlTests(unittest.TestCase):
             shutil.copy(root / "scripts/retry-gh-read.sh", work / "scripts")
             (work / "bin/sleep").write_text('#!/usr/bin/env bash\necho "$1" >> "$FAKE_SLEEPS"\n')
             (work / "bin/sleep").chmod(0o755)
-            artifact = work / "autorelease-run/publish-in-flight.json"
             lookup_log = work / "autorelease-run/publish-lookup.log"
             gh_log = work / "gh.log"
             sleeps = work / "sleeps.txt"
@@ -3121,7 +2656,7 @@ class AutoreleaseControlTests(unittest.TestCase):
             def in_flight(runs, fail="", *, implementations=(), error="", failures=4, **jobs):
                 output = work / "output.txt"
                 output.write_text("")
-                for path in (artifact, gh_log, sleeps):
+                for path in (gh_log, sleeps):
                     path.unlink(missing_ok=True)
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", step["run"]], cwd=work, text=True,
@@ -3150,21 +2685,12 @@ class AutoreleaseControlTests(unittest.TestCase):
                     result, output = in_flight(runs, **jobs)
                     self.assertEqual(0, result.returncode, result.stderr)
                     self.assertEqual(f"in_flight={expected}\nimplementation_in_flight=false\n", output)
-                    # The same answer is retained for the digest.
-                    self.assertEqual(
-                        {"schemaVersion": 1, "publishInFlight": expected == "true", "implementationInFlight": False},
-                        json.loads(artifact.read_text()),
-                    )
             for status in ("in_progress", "queued", "pending", "completed"):
                 with self.subTest(implementation_status=status):
                     result, output = in_flight([], implementations=[{"id": 42, "status": status}])
                     self.assertEqual(0, result.returncode, result.stdout)
                     held = status != "completed"
                     self.assertEqual(f"in_flight=false\nimplementation_in_flight={str(held).lower()}\n", output)
-                    self.assertEqual(
-                        {"schemaVersion": 1, "publishInFlight": False, "implementationInFlight": held},
-                        json.loads(artifact.read_text()),
-                    )
             runs = [{"databaseId": 7, "status": "in_progress"}]
             http_502 = "gh: request failed (HTTP 502)"
             for fail, error in (
@@ -3194,7 +2720,6 @@ class AutoreleaseControlTests(unittest.TestCase):
                         result, output = in_flight(runs, fail, error=error, r7=recording)
                         self.assertEqual(4, result.returncode)
                         self.assertEqual("", output)
-                        self.assertFalse(artifact.exists())
                         self.assertEqual(attempts, gh_log.read_text().count(fail))
                         self.assertIn(f"failed after {attempts} attempt(s)", lookup_log.read_text())
 

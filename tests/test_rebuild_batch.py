@@ -20,7 +20,6 @@ from autorelease.control import (
     _validate_plan_shape,
     canonical_json,
     classify_evidence,
-    email_digest,
     main as control_main,
     pending_recipe_rebuild,
     pending_recipe_rebuilds,
@@ -469,26 +468,6 @@ class BatchReportingTests(unittest.TestCase):
         for change in ({"rebuildDueActionKeys": keys[::-1]}, {"rebuildDueActionKeys": [keys[0], "new_patch:8.5.12"]}):
             with self.assertRaisesRegex(ControlError, "status rebuild action keys are invalid"):
                 validate_status_document({**document, **change})
-
-    def test_watcher_digest_names_every_batch_revision(self):
-        report = {
-            "workflow": "watcher",
-            "conclusion": "success",
-            "runUrl": RUN_URL,
-            "repository": "bigpixelrocket/php-bin",
-            "decision": {"manifestDigest": "sha256:" + "a" * 64, "classify": True},
-            "plan": {"action": "recipe_rebuild", "actionKey": CASCADE[0], "rebuildActionKeys": CASCADE},
-            "status": None,
-        }
-        message = email_digest(report)
-        self.assertEqual("recipe_rebuilds_started", message["template"])
-        self.assertIn("4 PHP rebuilds started (8.5.12-2, 8.4.27-2, 8.3.36-3, 8.2.35-3)", message["subject"])
-        for key in CASCADE:
-            self.assertIn(key, message["body"])
-        with self.assertRaisesRegex(ControlError, "rebuild keys are invalid"):
-            email_digest({**report, "plan": {**report["plan"], "rebuildActionKeys": ["new_patch:8.5.13", *CASCADE]}})
-        single = email_digest({**report, "plan": {"action": "recipe_rebuild", "actionKey": CASCADE[0]}})
-        self.assertEqual("recipe_rebuild_started", single["template"])
 
 
 if __name__ == "__main__":

@@ -13,8 +13,8 @@ workflows, scripts, verifier, and tests already use stays importable from here:
 - `_evidence`: the opaque capture client and the readers that re-derive a
   cited capture's identity.
 - `_state`: the event, release, and watcher state machines, including the one
-  routing table the watcher follows, and the fixed email templates with the
-  branch status table they render.
+  routing table the watcher follows, and the validator and plain-text table of
+  the branch status document.
 - `_classifier`: the priority rules that turn one capture into exactly one
   plan, and the reviewed reader of the supported-versions page.
 - `_admission`: the three independent gates a plan and its repository change
@@ -22,7 +22,7 @@ workflows, scripts, verifier, and tests already use stays importable from here:
 - `_implementation`: the deterministic repository edits of an admitted
   lifecycle plan.
 - `_status`: the branch status document derived from one retained watcher
-  capture, which the watcher publishes and the email digest renders.
+  capture, which the watcher publishes to GitHub Pages.
 """
 
 from __future__ import annotations
@@ -117,8 +117,6 @@ from autorelease._state import (  # noqa: E402
     WATCH_RECOVERY_ACTION,
     action_filename,
     audit_reconstruction,
-    email_digest,
-    email_fallback,
     mutation_allowed,
     notification_decision,
     pending_recipe_rebuild,
@@ -462,20 +460,6 @@ def main(argv: list[str] | None = None) -> int:
     archive_parser.add_argument("--allow-legacy", action="store_true")
     archive_parser.add_argument("--write-checksums", action="store_true")
 
-    email_parser = subparsers.add_parser("email-digest")
-    email_parser.add_argument("--workflow", required=True)
-    email_parser.add_argument("--conclusion", required=True)
-    email_parser.add_argument("--run-url", required=True)
-    email_parser.add_argument("--repository", required=True)
-    # A run that crashed before retaining its state legitimately has none of these
-    # files; email_digest decides per conclusion whether that absence is acceptable.
-    email_parser.add_argument("--decision", type=pathlib.Path)
-    email_parser.add_argument("--plan", type=pathlib.Path)
-    email_parser.add_argument("--transaction", type=pathlib.Path)
-    email_parser.add_argument("--status", type=pathlib.Path)
-    # Retained by the watcher's investigation; absent for publish runs and older runs.
-    email_parser.add_argument("--publish-in-flight", type=pathlib.Path)
-
     # The branch status document and its page are derived from one retained run
     # directory; --recipe-commit is the commit the watch decision computed recipe
     # identities at, without which every rebuild flag reads as unknown.
@@ -600,56 +584,6 @@ def main(argv: list[str] | None = None) -> int:
                     (args.release_dir / "SHA256SUMS").write_bytes(release_checksums(args.release_dir, archives))
                 digests = validate_release_assets(args.release_dir, args.version, args.allow_legacy)
                 print(json.dumps({"valid": True, "assetDigests": digests}, sort_keys=True))
-        elif args.command == "email-digest":
-            report = {
-                "workflow": args.workflow,
-                "conclusion": args.conclusion,
-                "runUrl": args.run_url,
-                "repository": args.repository,
-            }
-            # The status table is supplementary: an unreadable document only replaces
-            # the table with a fixed line, so it is loaded apart from the run state.
-            status = None
-            status_unreadable = False
-            if args.status and args.status.exists():
-                try:
-                    status = load_json(args.status)
-                except ControlError:
-                    status_unreadable = True
-            report["status"] = status
-            report["statusUnreadable"] = status_unreadable
-            # A corrupt artifact or an unclassifiable outcome must still email a
-            # summary rather than go silent, so rejection selects the fallback
-            # template instead of failing the digest run. The fallback keeps the
-            # status table, which was loaded apart from the rejected run state.
-            try:
-                publish_in_flight = False
-                implementation_in_flight = False
-                if args.publish_in_flight and args.publish_in_flight.exists():
-                    retained = load_json(args.publish_in_flight)
-                    require(
-                        isinstance(retained, dict)
-                        and set(retained) - {"implementationInFlight"} == {"schemaVersion", "publishInFlight"}
-                        and retained["schemaVersion"] == 1,
-                        "retained publish in flight state has an unknown shape",
-                    )
-                    publish_in_flight = retained["publishInFlight"]
-                    implementation_in_flight = retained.get("implementationInFlight", False)
-                message = email_digest(
-                    {
-                        **report,
-                        "publishInFlight": publish_in_flight,
-                        "implementationInFlight": implementation_in_flight,
-                        "decision": load_json(args.decision) if args.decision and args.decision.exists() else None,
-                        "plan": load_json(args.plan) if args.plan and args.plan.exists() else None,
-                        "transaction": load_json(args.transaction)
-                        if args.transaction and args.transaction.exists()
-                        else None,
-                    }
-                )
-            except ControlError as error:
-                message = email_fallback(report, str(error))
-            print(json.dumps(message))
         elif args.command == "status":
             require(
                 args.recipe_commit is None or bool(COMMIT_SHA_RE.fullmatch(args.recipe_commit)),
