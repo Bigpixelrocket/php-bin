@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "manifestDigest": "sha256:73873dbef6af690fd108840bc4aa495a96e9cae0f9fb54603ee21cd31e049b4e",
-  "planDigest": "sha256:051286f9cfcc2aaa84735e8d1670a7eb5907eabb94910d1d29e96648ef67c48c",
+  "manifestDigest": "sha256:e7cbe3f5704716c031dee0801b25984bc0e24b69a1a0730ba81839d849c87915",
+  "planDigest": "sha256:2a36189e5dad364151cac0baf6e5c290cf9a6bbb0a460dec7b5ca4f15fa35f10",
   "captures": [
     {
       "captureId": "php_supported_versions",
@@ -50,7 +50,7 @@
     },
     {
       "captureId": "php_bin_state",
-      "digest": "sha256:38c69678bccb8f8ee8b6dba5f749022847bc11e5632649f41b64a22362dab2a3",
+      "digest": "sha256:4e1d54f256047222a5c777c344398d7a7eeb2e06c9da9d742c54088a81bd1e5b",
       "status": 200
     },
     {
