@@ -361,7 +361,7 @@ class BuildScriptTests(unittest.TestCase):
         self.assertIn('php-version: "8.4.27"\n', download)
         self.assertIn("craft-options:\n  download: true\n  build: false\n", download)
         self.assertIn("craft-options:\n  download: false\n  build: true\n", build)
-        self.assertNotIn("php-src:", download)
+        self.assertIn('    - "php-src:https://www.php.net/distributions/php-8.4.27.tar.xz"\n', download)
         download_config = load_workflow(build_dir / "craft-download.yml")
         self.assertEqual("5", download_config["download-options"]["retry"])
         self.assertNotIn("YACC", load_workflow(build_dir / "craft-build.yml")["extra-env"])
@@ -460,6 +460,21 @@ class BuildScriptTests(unittest.TestCase):
         self.assertIn("GIT_CONFIG_KEY_1=http.https://github.com/.extraheader", kept)
         self.assertIn("GIT_CONFIG_KEY_2=http.https://github.com/.followRedirects", kept)
         self.assertEqual([], git_config())
+
+    def test_a_release_build_pins_exact_patches_to_php_net_and_leaves_branches_unpinned(self):
+        for target, version in (("8.2.37", "8.2.37"), ("8.2.37-1", "8.2.37")):
+            with self.subTest(target=target):
+                self.build(target)
+                download = (self.root / f".build/{target}/s4/craft-download.yml").read_text()
+                self.assertIn(f'php-version: "{version}"\n', download)
+                self.assertIn(
+                    f'    - "php-src:https://www.php.net/distributions/php-{version}.tar.xz"\n',
+                    download,
+                )
+        self.build("8.4")
+        download = (self.root / ".build/8.4/s4/craft-download.yml").read_text()
+        self.assertIn('php-version: "8.4"\n', download)
+        self.assertNotIn("php-src:", download)
 
     def test_a_tag_build_pins_php_src_to_the_exact_tag(self):
         for version, numeric in (("8.5.12", "8.5.12"), ("8.6.0RC4", "8.6.0"), ("9.0.0alpha1", "9.0.0")):
