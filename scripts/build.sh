@@ -54,6 +54,13 @@ PHP_SOURCE_PIN=""
 case "$PHP_SOURCE" in
   release)
     PHP_VERSION="$(php_source_version "$BUILD_TARGET")"
+    # Pin an exact patch directly to its php.net tarball so StaticPHP does not
+    # query releases/index.php (which caches unknown-version responses) or fall
+    # back to a mirror that may not carry the archive yet. Branch-only targets
+    # such as 8.4 stay unpinned so StaticPHP resolves their latest patch.
+    if [[ "$PHP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      PHP_SOURCE_PIN="php-src:https://www.php.net/distributions/php-$PHP_VERSION.tar.xz"
+    fi
     ;;
   tag)
     if [[ ! "$BUILD_TARGET" =~ ^[0-9]+\.[0-9]+\.[0-9]+((alpha|beta|RC)[0-9]+)?$ ]]; then
