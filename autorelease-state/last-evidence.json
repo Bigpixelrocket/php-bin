@@ -1,56 +1,56 @@
 {
   "schemaVersion": 1,
-  "manifestDigest": "sha256:688a738f862034c8cf678eefb05d4a23fc7e401b3546ff60b3f06fc7da5f3826",
-  "planDigest": "sha256:df03870eb47bc05b3b2505edf739247b9172ca83e798dbcc4b9cc61cc4352be6",
+  "manifestDigest": "sha256:97335d0b896caf60fbbda01616714003783cd56e6a1275e141ac79a5a63d6083",
+  "planDigest": "sha256:4b0679825f13e81e728369d09848956669813629b94414764535a43b9b4310a1",
   "captures": [
     {
       "captureId": "php_supported_versions",
-      "digest": "sha256:8170be70264411722b4616f50f7e9d00511ba0c2c5e13ae0958ee2168b2226ad",
+      "digest": "sha256:f67b3b83aa72d48487bfc3367eb0267f6ad1e4d6de49f5ae69ad85b76e455276",
       "status": 200
     },
     {
       "captureId": "php_release_feed",
-      "digest": "sha256:80b9ff00946f8607ce0bd97b0fdd25fb41052c5ee789ff0d8dad408dc3b62489",
+      "digest": "sha256:49059783ddb6c55e4c4b673f319cdc75ef7f2a98efd1e3bf2b75b81b3665bb6a",
       "status": 200
     },
     {
       "captureId": "php_release_feed_8.2",
-      "digest": "sha256:deae4b10e49d1082f0a02f35970414a0c73b7f807627ef8285e89b3af87e38a8",
+      "digest": "sha256:294fc20833b4e398dc182dd741571649708ee715d8ad8dc8afce1c7abb82cdd7",
       "status": 200
     },
     {
       "captureId": "php_release_feed_8.3",
-      "digest": "sha256:ca83abe912c4e527c7205a3a003b949d73cbc6dbb3617bf1f8354d97918b67a1",
+      "digest": "sha256:2640259dc3617349b262de5334a510fd71880e2299939e30f59c3af0e06ce19b",
       "status": 200
     },
     {
       "captureId": "php_release_feed_8.4",
-      "digest": "sha256:5846eb87ffc0ebe09e1da5a8858a494f4664b97bd9f83b6caace1a6470fdcce4",
+      "digest": "sha256:6349c3356dca9ea0484947725db215aa3639f5e82ad686f21743f065a76056fd",
       "status": 200
     },
     {
       "captureId": "php_release_feed_8.5",
-      "digest": "sha256:053c192f5c15cfdb4de87840ecc00a2e75d6461839c983a4b3f95e5adc411cf9",
+      "digest": "sha256:a90fa896a6079f5420478d7be45dec2272c0803cd23c131d63dd24ed03d51429",
       "status": 200
     },
     {
       "captureId": "php_release_feed_8.6",
-      "digest": "sha256:b810703e87c663af378424c537fdecba9fb1f7d8a153ba241895ef30ddc04612",
+      "digest": "sha256:39ec721a0b12789f9fef2d4ccf621820da3afdd12761f8831aa2a0948ccb0cb5",
       "status": 200
     },
     {
       "captureId": "php_source_tags",
-      "digest": "sha256:346d793047cdfbe0b20c8ee6e96417f5c7743c0b41512a373c5e436d601a68f5",
+      "digest": "sha256:03fdfe89622695eedba2012fc0e34d0ad8a6fb47b2e9a7926fe28384d7571748",
       "status": 200
     },
     {
       "captureId": "php_bin_releases",
-      "digest": "sha256:3822c1521a429901923bed01320a14601aeaf56b595050c6adc214892ca72140",
+      "digest": "sha256:9507e8d2aed0ef98d1c526ba70cf88630d325b2ef829ae1951d009cce406a944",
       "status": 200
     },
     {
       "captureId": "php_bin_state",
-      "digest": "sha256:5f85c876cfb8af3ab9a7cce7b07d88b206f0aab7cf021fe5cfd292bd2d7b74f4",
+      "digest": "sha256:bb2141ddfe816faabbf141bce5eed8e148dff1a07eb9392c961096529b824736",
       "status": 200
     },
     {
