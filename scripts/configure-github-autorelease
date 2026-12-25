@@ -99,6 +99,12 @@ try:
                 + ", ".join(dropped)
                 + "; pass each as --required-check to keep it or --drop-required-check to remove it"
             )
+    policies = json.loads(gh("api", f"repos/{args.repo}/actions/policies?per_page=100"))
+    if policies["total_count"] != len(policies["policies"]):
+        raise RuntimeError("GitHub returned an incomplete list of Actions policies; resolve by hand")
+    gate_policies = [item for item in policies["policies"] if item.get("name") == "allow_protected_controls"]
+    if len(gate_policies) > 1:
+        raise RuntimeError("multiple allow_protected_controls Actions policies exist; resolve by hand")
     repository = json.loads(gh(
         "api",
         f"repos/{args.repo}",
@@ -168,6 +174,33 @@ try:
             "can_approve_pull_request_reviews": True,
         },
     )
+    # GitHub blocks pull_request_target in public repositories unless an Actions
+    # policy allows it. Protected controls needs that event so a pull request is
+    # judged by main's copy of the gate, never by its own. The policy names that
+    # one workflow and covers no other.
+    gate_policy = {
+        "name": "allow_protected_controls",
+        "enforcement": "active",
+        "conditions": {
+            "workflow_path": {"include": [".github/workflows/protected-controls.yml"], "exclude": []}
+        },
+        "rules": [
+            {
+                "type": "restrict_action_events",
+                "parameters": {"allowed_events": ["pull_request_target", "workflow_dispatch"]},
+            }
+        ],
+    }
+    if gate_policies:
+        gh(
+            "api",
+            f"repos/{args.repo}/actions/policies/{gate_policies[0]['id']}",
+            "--method",
+            "PUT",
+            input_value=gate_policy,
+        )
+    else:
+        gh("api", f"repos/{args.repo}/actions/policies", "--method", "POST", input_value=gate_policy)
     gh("api", f"repos/{args.repo}/immutable-releases", "--method", "PUT")
     # The watcher publishes the branch status document through an Actions Pages
     # deployment, never from a branch, so the site may only be built by a workflow.
@@ -287,7 +320,7 @@ try:
             }
         )
     )
-except (subprocess.CalledProcessError, OSError, RuntimeError, json.JSONDecodeError) as error:
+except (subprocess.CalledProcessError, OSError, RuntimeError, KeyError, json.JSONDecodeError) as error:
     detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) and error.stderr else str(error)
     print(f"GitHub autorelease configuration failed: {detail}", file=sys.stderr)
     raise SystemExit(1)
