@@ -1,6 +1,7 @@
 """Behavior of scripts/build.sh around StaticPHP, and of the upstream canary."""
 
 import base64
+import functools
 import hashlib
 import json
 import os
@@ -1219,12 +1220,146 @@ class NewBranchDiscoveryWorkflowTests(unittest.TestCase):
             self.assertIn(f"needs['{job}'].result == 'failure'", notify["if"])
 
 
+# Records every call on one line, answers the job list page by page through the
+# caller's own --jq filter, and answers the issue list from a file. The first
+# FAIL_READS reads of the job list print one page, or every page with FAIL_LATE, and
+# then fail. The run itself is answered from a file, and is unreadable without one.
+FAKE_GH = textwrap.dedent(
+    """\
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "${*//$'\n'/ }" >> "$FAKE/calls"
+    case "$1 $2" in
+      "api --paginate")
+        [[ "$3" == "repos/o/r/actions/runs/77/attempts/2/jobs?per_page=100" && "$4" == "--jq" ]]
+        jq -c "$5" "$FAKE/page-1.json"
+        if (( $(grep -c '^api --paginate' "$FAKE/calls") <= FAIL_READS )); then
+          if [[ "$FAIL_LATE" == "True" ]]; then jq -c "$5" "$FAKE/page-2.json"; fi
+          echo "HTTP 502" >&2
+          exit 1
+        fi
+        jq -c "$5" "$FAKE/page-2.json"
+        ;;
+      "api repos/o/r/actions/runs/77") jq -r "$4" "$FAKE/run.json" ;;
+      "issue list") cat "$FAKE/issues.json" ;;
+    esac
+    """
+)
+
+PLATFORMS = ("macos-aarch64", "linux-x86_64", "linux-aarch64")
+CANARY_ISSUE = "Upstream canary: a tagged PHP version does not build"
+PASSED = ("success", 1000000001)
+FAILED = ("failure", 1000000002)
+# No hosted runner acquired the job, so GitHub cancelled it.
+NEVER_STARTED = ("cancelled", 0)
+# The job had a runner and ran into its time limit.
+TIMED_OUT = ("cancelled", 1000000003)
+
+
+def workflow_job(name, result):
+    conclusion, runner = result
+    return {"name": name, "status": "completed", "conclusion": conclusion, "runner_id": runner}
+
+
+@functools.cache
+def build_job_name():
+    from autorelease.verify import load_workflow
+
+    return load_workflow(ROOT / ".github/workflows/upstream-canary.yml")["jobs"]["canary"]["name"]
+
+
+def fill(text, context):
+    """Give each `${{ ... }}` its value from `context`."""
+    return re.sub(r"\$\{\{ (.*?) \}\}", lambda match: context[match[1]], text)
+
+
+def build_jobs(*results, version="8.6.0", mode="recheck"):
+    """List one build's jobs, named as the workflow names them, in PLATFORMS order."""
+    return [
+        workflow_job(fill(build_job_name(), {
+            "matrix.build.version": version, "matrix.build.mode": mode, "matrix.platform.name": platform,
+        }), result)
+        for platform, result in zip(PLATFORMS, results)
+    ]
+
+
+def run_step(step, job, context, jobs, *, issues=(), fail_reads=0, fail_late=False, files=None, total=None, run=None,
+             break_jq=None):
+    """Run a step's script as GitHub would; return its result and its gh calls.
+
+    `context` holds the values of the env's expressions, `total` the job count GitHub
+    states, `run` the run as it is now, and `break_jq` arguments that make jq fail.
+    """
+    env = {name: fill(value, context) for name, value in {**job.get("env", {}), **step.get("env", {})}.items()}
+    tools = {"gh": FAKE_GH, "sleep": "#!/bin/sh\n"}
+    if break_jq:
+        tools["jq"] = f'#!/bin/sh\ncase "$*" in *"{break_jq}"*) exit 5 ;; esac\nexec "{shutil.which("jq")}" "$@"\n'
+    with tempfile.TemporaryDirectory() as scratch:
+        scratch = pathlib.Path(scratch)
+        (scratch / "bin").mkdir()
+        for name, text in tools.items():
+            (scratch / "bin" / name).write_text(text)
+            (scratch / "bin" / name).chmod(0o755)
+        (scratch / "calls").touch()
+        # Two pages, so a script that reads only the first one is wrong.
+        jobs = [{"id": number, **listed} for number, listed in enumerate(jobs, 1)]
+        total = len(jobs) if total is None else total
+        (scratch / "page-1.json").write_text(json.dumps({"total_count": total, "jobs": jobs[:1]}))
+        (scratch / "page-2.json").write_text(json.dumps({"total_count": total, "jobs": jobs[1:]}))
+        if run:
+            (scratch / "run.json").write_text(json.dumps(run))
+        (scratch / "issues.json").write_text(json.dumps(list(issues)))
+        work = scratch / "work"
+        work.mkdir()
+        for path, text in (files or {}).items():
+            (work / path).parent.mkdir(parents=True, exist_ok=True)
+            (work / path).write_text(text)
+        # A locale is set as on a hosted runner; without one, Homebrew's bash asks
+        # macOS for it at every start and sometimes crashes there.
+        result = subprocess.run(
+            ["bash", "-eo", "pipefail", "-c", step["run"]], cwd=work,
+            env={**os.environ, **env, "PATH": f"{scratch / 'bin'}:{os.environ['PATH']}",
+                 "LC_ALL": "C.UTF-8", "FAKE": str(scratch), "FAIL_READS": str(fail_reads),
+                 "FAIL_LATE": str(fail_late)},
+            capture_output=True, text=True, check=False,
+        )
+        return result, (scratch / "calls").read_text().splitlines()
+
+
 class UpstreamCanaryWorkflowTests(unittest.TestCase):
     def setUp(self):
         from autorelease.verify import load_workflow
 
         self.document = load_workflow(ROOT / ".github/workflows/upstream-canary.yml")
         self.jobs = self.document["jobs"]
+
+    def report(self, jobs, *, select="success", builds=("8.6.0",), selected=None, issue_open=True, **options):
+        """Run the report's issue step; return its result and the issue commands it ran."""
+        job = self.jobs["report"]
+        step = next(step for step in job["steps"]
+                    if step.get("name") == "File, update, or close the canary issue")
+        if selected is None:
+            selected = json.dumps([{"version": version, "branch": "8.6", "mode": "recheck"} for version in builds])
+        context = {
+            "github.token": "token",
+            "github.repository": "o/r",
+            "github.server_url": "https://github.example",
+            "github.run_id": "77",
+            "github.run_attempt": "2",
+            "vars.AUTORELEASE_OWNER": "owner",
+            "needs.select.result": select,
+            "needs.select.outputs.builds": selected if select == "success" else "",
+        }
+        # The run also lists its other jobs, and the report itself while it runs.
+        listed = [
+            workflow_job("Find unpublished php-src tags", (select, 1000000004)),
+            *jobs,
+            {"name": "Report the canary result", "status": "in_progress", "conclusion": None, "runner_id": 5},
+        ]
+        issues = [{"number": 9, "title": CANARY_ISSUE}] if issue_open else []
+        result, calls = run_step(step, job, context, listed, issues=issues, **options)
+        writes = [call for call in calls if not call.startswith(("api --paginate", "issue list"))]
+        return result, [" ".join(call.split()[:3]) if "create" not in call else "issue create" for call in writes]
 
     def test_the_canary_builds_tags_read_only_and_only_reports_with_issue_access(self):
         self.assertEqual({"contents": "read"}, self.document["permissions"])
@@ -1238,7 +1373,7 @@ class UpstreamCanaryWorkflowTests(unittest.TestCase):
         uploads = [step["with"]["path"] for step in canary["steps"] if "upload-artifact" in str(step.get("uses", ""))]
         self.assertEqual(["canary/incomplete-*.txt", "canary/compiles-again-*.txt"], uploads)
         report = self.jobs["report"]
-        self.assertEqual({"issues": "write"}, report["permissions"])
+        self.assertEqual({"actions": "read", "issues": "write"}, report["permissions"])
         used = [step["uses"].split("@")[0] for step in report["steps"] if "uses" in step]
         self.assertEqual(["actions/download-artifact", "actions/download-artifact"], used)
 
@@ -1319,6 +1454,205 @@ class UpstreamCanaryWorkflowTests(unittest.TestCase):
         text = (ROOT / ".github/workflows/upstream-canary.yml").read_text()
         for forbidden in ("gh workflow run", "gh release", "contents: write", "actions: write"):
             self.assertNotIn(forbidden, text)
+
+    def test_the_canary_issue_closes_only_when_every_build_passed_or_none_is_left(self):
+        result, writes = self.report(build_jobs(PASSED, PASSED, PASSED))
+        self.assertEqual((0, ["issue close 9"]), (result.returncode, writes), result.stderr)
+        result, writes = self.report([], builds=())
+        self.assertEqual((0, ["issue close 9"]), (result.returncode, writes), result.stderr)
+        result, writes = self.report(build_jobs(PASSED, PASSED, PASSED), issue_open=False)
+        self.assertEqual((0, []), (result.returncode, writes), result.stderr)
+        result, writes = self.report(build_jobs(PASSED, PASSED, PASSED),
+                                     files={"incomplete/one.txt": "8.6.0 (recheck, linux-x86_64)\n"})
+        self.assertEqual((0, []), (result.returncode, writes), result.stderr)
+
+    def test_a_build_that_never_got_a_runner_leaves_the_canary_issue_as_it_is(self):
+        for runner in (0, None):
+            for issue_open in (True, False):
+                with self.subTest(runner=runner, issue_open=issue_open):
+                    result, writes = self.report(
+                        build_jobs(("cancelled", runner), PASSED, PASSED), issue_open=issue_open)
+                    self.assertEqual((0, []), (result.returncode, writes), result.stderr)
+                    self.assertIn("PHP 8.6.0 from its php-src tag (recheck, macos-aarch64)", result.stdout)
+
+    def test_a_real_failure_is_reported_also_when_another_build_never_started(self):
+        for issue_open, expected in ((False, ["issue create"]), (True, ["issue comment 9"])):
+            with self.subTest(issue_open=issue_open):
+                result, writes = self.report(build_jobs(NEVER_STARTED, FAILED, PASSED), issue_open=issue_open)
+                self.assertEqual((1, expected), (result.returncode, writes), result.stderr)
+                self.assertIn("(recheck, macos-aarch64)", result.stdout)
+
+    def test_a_build_that_had_a_runner_and_did_not_pass_is_a_failure(self):
+        # A lost runner leaves conclusion "failure"; a job at its time limit, "cancelled".
+        for outcome in (FAILED, TIMED_OUT):
+            with self.subTest(outcome=outcome):
+                result, writes = self.report(build_jobs(outcome, PASSED, PASSED))
+                self.assertEqual((1, ["issue comment 9"]), (result.returncode, writes), result.stderr)
+
+    def test_only_a_failed_selection_is_reported_and_an_unfinished_one_changes_nothing(self):
+        result, writes = self.report([], select="failure")
+        self.assertEqual((1, ["issue comment 9"]), (result.returncode, writes), result.stderr)
+        for select in ("cancelled", "skipped"):
+            with self.subTest(select=select):
+                result, writes = self.report([], select=select)
+                self.assertEqual((0, []), (result.returncode, writes), result.stderr)
+
+    def test_an_incomplete_job_list_fails_the_report_and_leaves_the_issue(self):
+        passed = build_jobs(PASSED, PASSED, PASSED)
+        running = [*passed[:2], {**passed[2], "status": "in_progress", "conclusion": None}]
+        for name, jobs, builds in (
+            ("a missing job", passed[:2], ("8.6.0",)),
+            ("a missing build", passed, ("8.6.0", "8.5.9")),
+            ("a second job in place of a platform", [passed[1], *passed[1:]], ("8.6.0",)),
+            ("a second job next to every platform", [*passed, passed[1]], ("8.6.0",)),
+            ("another version's jobs", build_jobs(PASSED, PASSED, PASSED, version="8.5.9"), ("8.6.0",)),
+            ("another mode's jobs", build_jobs(PASSED, PASSED, PASSED, mode="release"), ("8.6.0",)),
+            ("an unfinished job", running, ("8.6.0",)),
+        ):
+            with self.subTest(name):
+                result, writes = self.report(jobs, builds=builds)
+                self.assertEqual((1, []), (result.returncode, writes), result.stderr)
+
+    def test_the_report_retries_a_failed_job_list_read_and_never_judges_a_partial_one(self):
+        passed = build_jobs(PASSED, PASSED, PASSED)
+        result, writes = self.report(passed, fail_reads=2)
+        self.assertEqual((0, ["issue close 9"]), (result.returncode, writes), result.stderr)
+        for fail_late in (False, True):
+            with self.subTest(fail_late=fail_late):
+                result, writes = self.report(passed, fail_reads=99, fail_late=fail_late)
+                self.assertEqual((1, []), (result.returncode, writes), result.stderr)
+
+    def test_a_selection_that_is_not_a_list_fails_the_report_and_leaves_the_issue(self):
+        for selected in ("null", "{}", "0", '""', "", "[", "false"):
+            with self.subTest(selected=selected):
+                result, writes = self.report([], selected=selected)
+                self.assertNotEqual(0, result.returncode)
+                self.assertEqual([], writes)
+
+    def test_a_report_that_cannot_name_the_failed_builds_leaves_the_issue(self):
+        result, writes = self.report(build_jobs(FAILED, PASSED, PASSED), break_jq="--arg result failed")
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual([], writes)
+
+    def test_the_report_runs_on_main_unless_the_run_is_cancelled(self):
+        self.assertEqual("${{ !cancelled() && github.ref == 'refs/heads/main' }}", self.jobs["report"]["if"])
+
+    def test_scripts_run_with_pipefail(self):
+        # Only a named bash gets pipefail, without which a partial job list is accepted.
+        self.assertEqual("bash", self.document["defaults"]["run"]["shell"])
+
+
+class UpstreamCanaryRetryWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        from autorelease.verify import load_workflow
+
+        self.document = load_workflow(ROOT / ".github/workflows/upstream-canary-retry.yml")
+        (self.job,) = self.document["jobs"].values()
+
+    def retry(self, jobs, **options):
+        (step,) = self.job["steps"]
+        context = {
+            "github.token": "token",
+            "github.repository": "o/r",
+            "github.event.workflow_run.id": "77",
+            "github.event.workflow_run.run_attempt": "2",
+        }
+        options = {"run": {"run_attempt": 2, "status": "completed", "conclusion": "failure"}, **options}
+        result, calls = run_step(step, self.job, context, jobs, **options)
+        return result, [call for call in calls if not call.startswith(("api --paginate", "api repos/"))]
+
+    def run_jobs(self, *builds, select=PASSED, report=PASSED):
+        return [workflow_job("Find unpublished php-src tags", select), *build_jobs(*builds),
+                workflow_job("Report the canary result", report)]
+
+    def test_the_retry_holds_only_actions_write_and_runs_no_repository_code(self):
+        self.assertEqual({}, self.document["permissions"])
+        self.assertEqual({"actions": "write"}, self.job["permissions"])
+        (step,) = self.job["steps"]
+        self.assertNotIn("uses", step)
+        self.assertNotIn("${{", step["run"])
+        # Only a named bash gets pipefail, without which a partial job list is accepted.
+        self.assertEqual("bash", self.document["defaults"]["run"]["shell"])
+
+    def test_only_a_failed_canary_on_main_is_retried_and_at_most_twice(self):
+        from autorelease.verify import load_workflow
+
+        canary = load_workflow(ROOT / ".github/workflows/upstream-canary.yml")
+        # The YAML parser reads the `on` key as a boolean.
+        self.assertEqual({"workflow_run": {"workflows": [canary["name"]], "types": ["completed"]}},
+                         self.document["true"])
+
+        def runs(**event):
+            event = {"conclusion": "failure", "head_branch": "main", "run_attempt": 1,
+                     "head_repository.full_name": "o/r", **event}
+            condition = re.sub(r"github\.event\.workflow_run\.([\w.]+)", lambda match: repr(event[match[1]]),
+                               self.job["if"]).replace("github.repository", repr("o/r"))
+            return eval(condition.replace("&&", "and"), {"__builtins__": {}})
+
+        self.assertTrue(runs())
+        self.assertTrue(runs(run_attempt=2))
+        self.assertFalse(runs(run_attempt=3))
+        self.assertFalse(runs(head_branch="fix/something"))
+        self.assertFalse(runs(**{"head_repository.full_name": "fork/r"}))
+        for conclusion in ("success", "cancelled"):
+            self.assertFalse(runs(conclusion=conclusion))
+
+    def test_jobs_that_never_got_a_runner_run_again(self):
+        skipped = [workflow_job("Find unpublished php-src tags", NEVER_STARTED),
+                   workflow_job("PHP", ("skipped", 0)), workflow_job("Report the canary result", PASSED)]
+        for name, jobs in (
+            ("a build", self.run_jobs(NEVER_STARTED, PASSED, PASSED)),
+            ("the selection", skipped),
+            ("the report", self.run_jobs(PASSED, PASSED, PASSED, report=("cancelled", None))),
+        ):
+            with self.subTest(name):
+                result, writes = self.retry(jobs, fail_reads=1)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(["api --method POST repos/o/r/actions/runs/77/rerun-failed-jobs --silent"], writes)
+
+    def test_a_run_with_a_real_failure_does_not_run_again(self):
+        for name, jobs in (
+            ("a failed build", self.run_jobs(NEVER_STARTED, FAILED, PASSED, report=FAILED)),
+            ("a build at its time limit", self.run_jobs(NEVER_STARTED, TIMED_OUT, PASSED, report=NEVER_STARTED)),
+            ("only a failed report", self.run_jobs(NEVER_STARTED, PASSED, PASSED, report=FAILED)),
+            ("no job without a runner", self.run_jobs(FAILED, PASSED, PASSED, report=FAILED)),
+        ):
+            with self.subTest(name):
+                result, writes = self.retry(jobs)
+                self.assertEqual((0, []), (result.returncode, writes), result.stderr)
+                self.assertIn("Nothing runs again", result.stdout)
+
+    def test_an_unreadable_job_list_runs_nothing_again(self):
+        for fail_late in (False, True):
+            with self.subTest(fail_late=fail_late):
+                result, writes = self.retry(self.run_jobs(NEVER_STARTED, PASSED, PASSED),
+                                            fail_reads=99, fail_late=fail_late)
+                self.assertEqual((1, []), (result.returncode, writes), result.stderr)
+
+    def test_a_job_list_without_every_finished_job_runs_nothing_again(self):
+        jobs = self.run_jobs(NEVER_STARTED, PASSED, PASSED)
+        repeated = [{"id": 1, **jobs[0]}, {"id": 1, **jobs[0]}, *jobs[2:]]
+        running = [*jobs[:-1], {**jobs[-1], "status": "in_progress"}]
+        for name, listed, total in (
+            ("a missing job", jobs, len(jobs) + 1),
+            ("a repeated job", repeated, len(repeated)),
+            ("an unfinished job", running, len(running)),
+        ):
+            with self.subTest(name):
+                result, writes = self.retry(listed, total=total)
+                self.assertEqual((1, []), (result.returncode, writes), result.stderr)
+
+    def test_only_the_current_failed_attempt_runs_again(self):
+        jobs = self.run_jobs(NEVER_STARTED, PASSED, PASSED)
+        current = {"run_attempt": 2, "status": "completed", "conclusion": "failure"}
+        for change in ({"run_attempt": 3}, {"status": "in_progress"}, {"conclusion": "success"}):
+            with self.subTest(change):
+                result, writes = self.retry(jobs, run={**current, **change})
+                self.assertEqual((0, []), (result.returncode, writes), result.stderr)
+                self.assertIn("Nothing runs again", result.stdout)
+        result, writes = self.retry(jobs, run=None)
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual([], writes)
 
 
 if __name__ == "__main__":
