@@ -1222,8 +1222,8 @@ class NewBranchDiscoveryWorkflowTests(unittest.TestCase):
 
 # Records every call on one line, answers the job list page by page through the
 # caller's own --jq filter, and answers the issue list from a file. The first
-# FAIL_READS reads of the job list print one page and then fail. The run itself is
-# answered from a file, and is unreadable without one.
+# FAIL_READS reads of the job list print one page, or every page with FAIL_LATE, and
+# then fail. The run itself is answered from a file, and is unreadable without one.
 FAKE_GH = textwrap.dedent(
     """\
     #!/usr/bin/env bash
@@ -1234,6 +1234,7 @@ FAKE_GH = textwrap.dedent(
         [[ "$3" == "repos/o/r/actions/runs/77/attempts/2/jobs?per_page=100" && "$4" == "--jq" ]]
         jq -c "$5" "$FAKE/page-1.json"
         if (( $(grep -c '^api --paginate' "$FAKE/calls") <= FAIL_READS )); then
+          if [[ "$FAIL_LATE" == "True" ]]; then jq -c "$5" "$FAKE/page-2.json"; fi
           echo "HTTP 502" >&2
           exit 1
         fi
@@ -1282,7 +1283,7 @@ def build_jobs(*results, version="8.6.0", mode="recheck"):
     ]
 
 
-def run_step(step, job, context, jobs, *, issues=(), fail_reads=0, files=None, total=None, run=None,
+def run_step(step, job, context, jobs, *, issues=(), fail_reads=0, fail_late=False, files=None, total=None, run=None,
              break_jq=None):
     """Run a step's script as GitHub would; return its result and its gh calls.
 
@@ -1318,7 +1319,8 @@ def run_step(step, job, context, jobs, *, issues=(), fail_reads=0, files=None, t
         result = subprocess.run(
             ["bash", "-eo", "pipefail", "-c", step["run"]], cwd=work,
             env={**os.environ, **env, "PATH": f"{scratch / 'bin'}:{os.environ['PATH']}",
-                 "LC_ALL": "C.UTF-8", "FAKE": str(scratch), "FAIL_READS": str(fail_reads)},
+                 "LC_ALL": "C.UTF-8", "FAKE": str(scratch), "FAIL_READS": str(fail_reads),
+                 "FAIL_LATE": str(fail_late)},
             capture_output=True, text=True, check=False,
         )
         return result, (scratch / "calls").read_text().splitlines()
@@ -1502,6 +1504,7 @@ class UpstreamCanaryWorkflowTests(unittest.TestCase):
             ("a missing job", passed[:2], ("8.6.0",)),
             ("a missing build", passed, ("8.6.0", "8.5.9")),
             ("a second job in place of a platform", [passed[1], *passed[1:]], ("8.6.0",)),
+            ("a second job next to every platform", [*passed, passed[1]], ("8.6.0",)),
             ("another version's jobs", build_jobs(PASSED, PASSED, PASSED, version="8.5.9"), ("8.6.0",)),
             ("another mode's jobs", build_jobs(PASSED, PASSED, PASSED, mode="release"), ("8.6.0",)),
             ("an unfinished job", running, ("8.6.0",)),
@@ -1514,8 +1517,10 @@ class UpstreamCanaryWorkflowTests(unittest.TestCase):
         passed = build_jobs(PASSED, PASSED, PASSED)
         result, writes = self.report(passed, fail_reads=2)
         self.assertEqual((0, ["issue close 9"]), (result.returncode, writes), result.stderr)
-        result, writes = self.report(passed, fail_reads=99)
-        self.assertEqual((1, []), (result.returncode, writes), result.stderr)
+        for fail_late in (False, True):
+            with self.subTest(fail_late=fail_late):
+                result, writes = self.report(passed, fail_reads=99, fail_late=fail_late)
+                self.assertEqual((1, []), (result.returncode, writes), result.stderr)
 
     def test_a_selection_that_is_not_a_list_fails_the_report_and_leaves_the_issue(self):
         for selected in ("null", "{}", "0", '""', "", "[", "false"):
@@ -1618,8 +1623,11 @@ class UpstreamCanaryRetryWorkflowTests(unittest.TestCase):
                 self.assertIn("Nothing runs again", result.stdout)
 
     def test_an_unreadable_job_list_runs_nothing_again(self):
-        result, writes = self.retry(self.run_jobs(NEVER_STARTED, PASSED, PASSED), fail_reads=99)
-        self.assertEqual((1, []), (result.returncode, writes), result.stderr)
+        for fail_late in (False, True):
+            with self.subTest(fail_late=fail_late):
+                result, writes = self.retry(self.run_jobs(NEVER_STARTED, PASSED, PASSED),
+                                            fail_reads=99, fail_late=fail_late)
+                self.assertEqual((1, []), (result.returncode, writes), result.stderr)
 
     def test_a_job_list_without_every_finished_job_runs_nothing_again(self):
         jobs = self.run_jobs(NEVER_STARTED, PASSED, PASSED)
