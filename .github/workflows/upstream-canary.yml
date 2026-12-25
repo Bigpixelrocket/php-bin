@@ -15,6 +15,10 @@ name: Upstream canary
 # from what it left out (an Actions cache per mode and tag); until it finishes, the
 # issue stays as it is.
 #
+# A build whose job never got a hosted runner proves nothing either, so it neither
+# files nor closes the issue, and it never hides another build that really failed.
+# upstream-canary-retry.yml runs such jobs again.
+#
 # A branch whose module list leaves extensions out is rebuilt with every extension
 # tried. One that compiles again is reported in its own issue, with the lines that
 # change in expected-modules/<branch>.txt; that pull request makes the watcher
@@ -207,13 +211,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read
       issues: write
     env:
       GH_TOKEN: ${{ github.token }}
       REPOSITORY: ${{ github.repository }}
       OWNER: ${{ vars.AUTORELEASE_OWNER }}
-      FAILED: ${{ needs.select.result == 'failure' || needs.canary.result == 'failure' }}
+      SELECT_RESULT: ${{ needs.select.result }}
       BUILDS: ${{ needs.select.outputs.builds }}
+      RUN_ID: ${{ github.run_id }}
+      RUN_ATTEMPT: ${{ github.run_attempt }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Download left-out extensions that compile again
@@ -266,11 +273,53 @@ jobs:
           fi
       - name: File, update, or close the canary issue
         run: |
+          # GitHub cancels a job that no hosted runner acquires, and needs.canary.result is
+          # then "cancelled" even when another build failed. So each build job is judged on
+          # its own: a cancelled job without a runner never started, and any other job that
+          # did not pass, one at its time limit included, failed.
+          named() {
+            jq -r --arg result "$1" 'map(select(.result == $result) | .name) | join("; ")' <<< "$jobs"
+          }
+          failed=false
+          never_started=""
+          case "$SELECT_RESULT" in
+            failure) failed=true ;;
+            success)
+              selected="$(jq -e length <<< "$BUILDS")"
+              # Every selected build has one job per platform. A list that names fewer, or
+              # one that has not finished, is read again and never judged.
+              expected=$((selected * 3))
+              for attempt in 1 2 3 4; do
+                if [[ "$expected" == "0" ]]; then break; fi
+                jobs="$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --jq '.jobs[]' \
+                  | jq -cs 'map(select(.name | startswith("PHP ") and contains(" from its php-src tag (")) | {name, status, result: (
+                      if .conclusion == "success" then "passed"
+                      elif .conclusion == "cancelled" and (.runner_id // 0) == 0 then "never started"
+                      else "failed" end)})')" || jobs="[]"
+                if jq -e --argjson expected "$expected" \
+                  'length == $expected and all(.status == "completed")' <<< "$jobs" > /dev/null; then
+                  never_started="$(named "never started")"
+                  if [[ -n "$(named failed)" ]]; then failed=true; fi
+                  break
+                fi
+                if ((attempt == 4)); then
+                  echo "Could not read $expected finished build jobs. The canary issue stays as it is." >&2
+                  exit 1
+                fi
+                sleep "$((2 ** attempt))"
+              done
+              ;;
+            *)
+              echo "The tag selection did not finish ($SELECT_RESULT). The canary issue stays as it is."
+              exit 0
+              ;;
+          esac
+          if [[ -n "$never_started" ]]; then echo "Never got a runner: $never_started."; fi
           title="Upstream canary: a tagged PHP version does not build"
           versions="$(jq -r 'map(.version) | join(", ")' <<< "${BUILDS:-[]}" 2>/dev/null || echo unknown)"
           number="$(gh issue list --repo "$REPOSITORY" --state open --search "\"$title\" in:title" --json number,title \
             | jq -r --arg title "$title" 'map(select(.title == $title)) | .[0].number // empty')"
-          if [[ "$FAILED" == "true" ]]; then
+          if [[ "$failed" == "true" ]]; then
             body="$(printf 'The canary could not build every unpublished php-src tag (%s) with the release recipe. The failing job names the version. Fix the recipe before php.net announces it, or the release build fails the same way.\n\nRun: %s\n' "${versions:-none selected}" "$RUN_URL")"
             if [[ -n "$number" ]]; then
               gh issue comment "$number" --repo "$REPOSITORY" --body "$body"
@@ -281,8 +330,13 @@ jobs:
             fi
             exit 1
           fi
-          # A discovery still resuming has not built its tag yet, so it proves nothing
-          # either way; the issue closes once every selected build has finished.
+          # A build that never started and a discovery still resuming have not built their
+          # tag yet, so they prove nothing either way; the issue closes once every selected
+          # build has finished.
+          if [[ -n "$never_started" ]]; then
+            echo "No build failed, but not every build ran. The canary issue stays as it is."
+            exit 0
+          fi
           unfinished="$(cat incomplete/*.txt 2> /dev/null | paste -sd, - | sed 's/,/, /g' || true)"
           if [[ -n "$unfinished" ]]; then
             echo "Still discovering, resumed by the next run: $unfinished. The canary issue stays as it is."

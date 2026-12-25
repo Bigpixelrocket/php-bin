@@ -1,0 +1,68 @@
+name: Upstream canary retry
+
+# Runs the failed jobs of an upstream canary again when their only problem is that no
+# hosted runner acquired them: GitHub cancels such a job, and the canary run fails.
+# A canary with a job that really failed is left alone, since its report files the
+# failure and a repeat would take hours to file it again. A canary runs three times
+# at most. This is a separate workflow so that the canary, which builds upstream
+# code, never holds a token that can start a run; no repository code runs here.
+on:
+  workflow_run:
+    workflows: [Upstream canary]
+    types: [completed]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  retry:
+    name: Run canary jobs that never got a runner again
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Run the jobs again unless one really failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          for attempt in 1 2 3 4; do
+            # The selection and the report count too: they can also miss their runner.
+            jobs="$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --jq '.jobs[]' \
+              | jq -cs 'map({name, result: (
+                  if .conclusion == "success" or .conclusion == "skipped" then "passed"
+                  elif .conclusion == "cancelled" and (.runner_id // 0) == 0 then "never started"
+                  else "failed" end)})')" || jobs="[]"
+            if [[ "$jobs" != "[]" ]]; then break; fi
+            if ((attempt == 4)); then
+              echo "Could not read the jobs of canary run $RUN_ID." >&2
+              exit 1
+            fi
+            sleep "$((2 ** attempt))"
+          done
+          named() {
+            jq -r --arg result "$1" 'map(select(.result == $result) | .name) | join("; ")' <<< "$jobs"
+          }
+          failed="$(named failed)"
+          never_started="$(named "never started")"
+          echo "Never got a runner: ${never_started:-none}."
+          if [[ -n "$failed" ]]; then
+            echo "Really failed: $failed. Nothing runs again."
+            exit 0
+          fi
+          if [[ -z "$never_started" ]]; then
+            echo "Nothing runs again."
+            exit 0
+          fi
+          gh api --method POST "repos/$REPOSITORY/actions/runs/$RUN_ID/rerun-failed-jobs" --silent
+          echo "Running these jobs again."
