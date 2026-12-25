@@ -515,11 +515,13 @@ class StatusWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(["investigate", "coordinate"], jobs["notify-failure"]["needs"])
 
-    def test_configuration_and_snapshot_cover_the_pages_site(self):
+    def test_configuration_and_snapshot_cover_the_pages_site_and_actions_policies(self):
         configure = (ROOT / "scripts/configure-github-autorelease").read_text()
         self.assertIn('input_value={"build_type": "workflow"}', configure)
         snapshot = (ROOT / "scripts/snapshot-github-admin-state").read_text()
         self.assertIn('gh_api(f"repos/{args.repo}/pages", allow_missing=True)', snapshot)
+        self.assertIn('"actionsPolicies": [', snapshot)
+        self.assertIn("""gh_api(f"repos/{args.repo}/actions/policies/{item['id']}")""", snapshot)
         settings = (ROOT / "docs/repository-settings.md").read_text()
         self.assertIn("--environment github-pages", settings)
 

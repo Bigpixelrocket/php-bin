@@ -177,7 +177,7 @@ try:
     # GitHub blocks pull_request_target in public repositories unless an Actions
     # policy allows it. Protected controls needs that event so a pull request is
     # judged by main's copy of the gate, never by its own. The policy names that
-    # one workflow, so it permits the event nowhere else.
+    # one workflow and covers no other.
     gate_policy = {
         "name": "allow_protected_controls",
         "enforcement": "active",
@@ -320,7 +320,7 @@ try:
             }
         )
     )
-except (subprocess.CalledProcessError, OSError, RuntimeError, json.JSONDecodeError) as error:
+except (subprocess.CalledProcessError, OSError, RuntimeError, KeyError, json.JSONDecodeError) as error:
     detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) and error.stderr else str(error)
     print(f"GitHub autorelease configuration failed: {detail}", file=sys.stderr)
     raise SystemExit(1)
