@@ -100,6 +100,12 @@ try:
         "workflowPermissions": single_document(
             gh_api(f"repos/{args.repo}/actions/permissions/workflow"), "workflow permissions"
         ),
+        "actionsPolicies": [
+            single_document(
+                gh_api(f"repos/{args.repo}/actions/policies/{item['id']}"), "Actions policy"
+            )
+            for item in paginated_items(gh_api(f"repos/{args.repo}/actions/policies"), "policies")
+        ],
         "immutableReleases": single_document(
             gh_api(f"repos/{args.repo}/immutable-releases"), "immutable releases"
         ),

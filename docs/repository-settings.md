@@ -32,6 +32,16 @@ Required repository state:
   the protected watcher workflow, bound to its source commit and run-specific
   predicate. No other workflow or runtime job can mint that identity, invoke
   this exception, or edit that state.
+- Create the `allow_protected_controls` Actions policy. GitHub blocks
+  `pull_request_target` in public repositories by default, which stops
+  `Protected controls` with a startup failure on every pull request that does
+  not dispatch it. The policy covers only
+  `.github/workflows/protected-controls.yml` and allows only
+  `pull_request_target` and `workflow_dispatch`. Keep that trigger: under
+  `pull_request` a pull request would run its own copy of the gate. The
+  workflow stays safe under it because it checks out only the base commit,
+  reads the pull request through the API, holds a read-only token, and uses no
+  secrets.
 - Bind the required checks to the GitHub Actions app, preventing another app
   from satisfying the same context name.
 - Enable squash merge, auto-merge, update branch, and automatic head-branch

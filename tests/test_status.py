@@ -540,6 +540,7 @@ class StatusWorkflowTests(unittest.TestCase):
             "    print(json.dumps({'security_and_analysis': {k: {'status': 'enabled'} for k in body['security_and_analysis']}}))\n"
             "elif path == 'repos/o/r/pages' and not write: print(json.dumps({'build_type': 'workflow'}))\n"
             "elif '/environments/' in path: print(json.dumps({'can_admins_bypass': False}))\n"
+            "elif path.startswith('repos/o/r/actions/policies') and not write: print(os.environ['FAKE_POLICIES'])\n"
             "elif path == 'repos/o/r/rulesets' and not write: print(json.dumps([{'id': 5, 'name': 'protect_main'}]))\n"
             "elif path == 'repos/o/r/rulesets/5' and not write: print(os.environ['FAKE_RULESET'])\n"
             "elif path == 'repos/o/r/branches/main/protection' and not write: sys.exit('Branch not protected')\n"
@@ -549,7 +550,7 @@ class StatusWorkflowTests(unittest.TestCase):
             {"context": name, "integration_id": 15368} for name in ["Plugin contract", *linux, "Protected controls"]
         ]}}]}
 
-        def configure(*checks: str) -> tuple[subprocess.CompletedProcess, list]:
+        def configure(*checks: str, policies: tuple = ()) -> tuple[subprocess.CompletedProcess, list]:
             with tempfile.TemporaryDirectory() as temporary:
                 work = pathlib.Path(temporary)
                 (work / "gh").write_text(fake_gh)
@@ -557,7 +558,8 @@ class StatusWorkflowTests(unittest.TestCase):
                 log = work / "gh.log"
                 log.write_text("")
                 env = {**os.environ, "PATH": f"{work}:{os.environ['PATH']}", "FAKE_GH_LOG": str(log),
-                       "FAKE_RULESET": json.dumps(current)}
+                       "FAKE_RULESET": json.dumps(current),
+                       "FAKE_POLICIES": json.dumps({"total_count": len(policies), "policies": policies})}
                 result = subprocess.run(
                     [str(ROOT / "scripts/configure-github-autorelease"), "--repo", "o/r", "--owner", "owner",
                      *checks, "--environment", "php-autorelease-publish"],
@@ -592,6 +594,45 @@ class StatusWorkflowTests(unittest.TestCase):
                                   "--drop-required-check", linux[0], "--drop-required-check", linux[1])
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual([("Plugin contract", 15368), ("Protected controls", 15368)], written_checks(calls))
+
+        def written_policies(calls: list) -> list:
+            return [(call["args"][1], call["args"][3], call["body"]) for call in calls
+                    if "/actions/policies" in call["args"][1] and "--method" in call["args"]]
+
+        # The gate's own workflow is the only one allowed the event GitHub blocks
+        # by default, and the policy allows exactly the events it declares.
+        result, calls = configure(*every)
+        ((path, method, policy),) = written_policies(calls)
+        self.assertEqual(("repos/o/r/actions/policies", "POST", "active"), (path, method, policy["enforcement"]))
+        self.assertEqual({"workflow_path": {"include": [".github/workflows/protected-controls.yml"], "exclude": []}},
+                         policy["conditions"])
+        (rule,) = policy["rules"]
+        self.assertEqual("restrict_action_events", rule["type"])
+        # YAML 1.1 reads the bare key `on` as a boolean, which JSON spells "true".
+        gate = load_workflow(ROOT / ".github/workflows/protected-controls.yml")
+        self.assertEqual(set(gate["true"]), set(rule["parameters"]["allowed_events"]))
+
+        # A rerun updates the policy in place, and an ambiguous one changes nothing.
+        existing = {"id": 9, "name": "allow_protected_controls"}
+        result, calls = configure(*every, policies=({"id": 8, "name": "other"}, existing))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual([("repos/o/r/actions/policies/9", "PUT", policy)], written_policies(calls))
+        result, calls = configure(*every, policies=(existing, existing))
+        self.assertEqual(1, result.returncode)
+        self.assertFalse([call for call in calls if "--method" in call["args"]])
+
+    def test_only_the_gate_uses_pull_request_target_and_it_never_runs_pull_request_code(self):
+        workflows = {path.name: load_workflow(path) for path in (ROOT / ".github/workflows").glob("*.yml")}
+        self.assertEqual(["protected-controls.yml"],
+                         [name for name, workflow in workflows.items() if "pull_request_target" in workflow["true"]])
+        gate = workflows["protected-controls.yml"]
+        self.assertEqual({"attestations": "read", "contents": "read", "pull-requests": "read"}, gate["permissions"])
+        (job,) = gate["jobs"].values()
+        self.assertNotIn("permissions", job)
+        (checkout,) = [step for step in job["steps"] if "uses" in step]
+        self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+        self.assertEqual({"ref": "${{ steps.pr.outputs.base_sha }}", "persist-credentials": False}, checkout["with"])
+        self.assertNotIn("secrets.", (ROOT / ".github/workflows/protected-controls.yml").read_text())
 
 
 if __name__ == "__main__":
