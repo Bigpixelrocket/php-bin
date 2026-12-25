@@ -99,8 +99,10 @@ try:
                 + ", ".join(dropped)
                 + "; pass each as --required-check to keep it or --drop-required-check to remove it"
             )
-    policies = json.loads(gh("api", f"repos/{args.repo}/actions/policies?per_page=100"))["policies"]
-    gate_policies = [item for item in policies if item.get("name") == "allow_protected_controls"]
+    policies = json.loads(gh("api", f"repos/{args.repo}/actions/policies?per_page=100"))
+    if policies["total_count"] != len(policies["policies"]):
+        raise RuntimeError("GitHub returned an incomplete list of Actions policies; resolve by hand")
+    gate_policies = [item for item in policies["policies"] if item.get("name") == "allow_protected_controls"]
     if len(gate_policies) > 1:
         raise RuntimeError("multiple allow_protected_controls Actions policies exist; resolve by hand")
     repository = json.loads(gh(
