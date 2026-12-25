@@ -414,8 +414,8 @@ never started, or when the tag selection did not finish, the issue stays as it
 is, and a job list that does not show every selected build on every platform
 fails the report without touching the issue. `Upstream canary retry`
 (`.github/workflows/upstream-canary-retry.yml`) then runs the failed jobs of a
-`main` canary again, at most twice, and only when every one of them never got a
-runner. It is a separate workflow with only `actions: write`, so the canary
+`main` canary's newest attempt again, at most twice, and only when every one of
+them never got a runner. It is a separate workflow with only `actions: write`, so the canary
 itself can never start a run.
 
 php.net announces a patch days after its tag and a branch months after its

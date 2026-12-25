@@ -285,25 +285,27 @@ jobs:
           case "$SELECT_RESULT" in
             failure) failed=true ;;
             success)
-              selected="$(jq -e length <<< "$BUILDS")"
-              # Every selected build has one job per platform. A list that names fewer, or
-              # one that has not finished, is read again and never judged.
-              expected=$((selected * 3))
+              # Every selected build has exactly one job per platform. A list with any other
+              # build jobs, or one that has not finished, is read again and never judged.
+              expected="$(jq -ce 'if type != "array" then error("The selected builds are not a list.") else
+                [.[] as $build | ("macos-aarch64", "linux-x86_64", "linux-aarch64") as $platform
+                  | "PHP \($build.version) from its php-src tag (\($build.mode), \($platform))"] | sort end' <<< "$BUILDS")"
               for attempt in 1 2 3 4; do
-                if [[ "$expected" == "0" ]]; then break; fi
+                if [[ "$expected" == "[]" ]]; then break; fi
                 jobs="$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --jq '.jobs[]' \
                   | jq -cs 'map(select(.name | startswith("PHP ") and contains(" from its php-src tag (")) | {name, status, result: (
                       if .conclusion == "success" then "passed"
                       elif .conclusion == "cancelled" and (.runner_id // 0) == 0 then "never started"
                       else "failed" end)})')" || jobs="[]"
                 if jq -e --argjson expected "$expected" \
-                  'length == $expected and all(.status == "completed")' <<< "$jobs" > /dev/null; then
+                  '(map(.name) | sort) == $expected and all(.status == "completed")' <<< "$jobs" > /dev/null; then
                   never_started="$(named "never started")"
-                  if [[ -n "$(named failed)" ]]; then failed=true; fi
+                  failures="$(named failed)"
+                  if [[ -n "$failures" ]]; then failed=true; fi
                   break
                 fi
                 if ((attempt == 4)); then
-                  echo "Could not read $expected finished build jobs. The canary issue stays as it is." >&2
+                  echo "Could not read exactly these finished build jobs: $expected. The canary issue stays as it is." >&2
                   exit 1
                 fi
                 sleep "$((2 ** attempt))"
