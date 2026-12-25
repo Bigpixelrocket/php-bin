@@ -406,6 +406,18 @@ A discovery or recheck that does not finish within one job stops itself, as
 it left out (an Actions cache per platform, mode, and tag). Until one finishes, that
 build proves nothing, so the canary issue below stays as it is.
 
+A build whose job never got a hosted runner proves nothing either. GitHub
+cancels that job, so the report reads the run's own job list and tells it apart
+from a build that had a runner and did not pass, which is always a failure. A
+failure is filed also when another build never started. When none failed but one
+never started, or when the tag selection did not finish, the issue stays as it
+is, and a job list that does not show every selected build on every platform
+fails the report without touching the issue. `Upstream canary retry`
+(`.github/workflows/upstream-canary-retry.yml`) then runs the failed jobs of a
+`main` canary's newest attempt again, at most twice, and only when every one of
+them never got a runner. It is a separate workflow with only `actions: write`, so the canary
+itself can never start a run.
+
 php.net announces a patch days after its tag and a branch months after its
 first pre-release, so an upstream change that breaks the recipe fails here
 first, while there is still time to fix it. A failure files or comments on one
