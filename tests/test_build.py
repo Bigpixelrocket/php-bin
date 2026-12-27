@@ -262,6 +262,7 @@ class BuildScriptTests(unittest.TestCase):
             self.assertEqual(["freetype", "libavif", "libjpeg", "libwebp", "nghttp2", "xz"], libraries)
             self.assertIn("mbregex", re.search(r"^extensions: (.*)$", craft, re.M).group(1).split(","))
             self.assertIn('  with_mhash: "yes"\n', craft)
+            self.assertIn('  ac_cv_lib_zip_zip_compression_method_supported: "yes"\n', craft)
 
     def test_leaving_out_a_requirement_without_its_dependent_fails_the_build(self):
         self.write_list("8.6", "core\n!igbinary\n")

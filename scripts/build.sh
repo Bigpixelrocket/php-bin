@@ -273,6 +273,9 @@ fetch_pinned_sources() {
 # with_mhash answers configure's --with-mhash, which StaticPHP has no option for:
 # the mhash functions wrap PHP's own hash extension, and older applications, such
 # as those that send mail through SwiftMailer, still call them.
+# configure tests for libzip's zip_compression_method_supported() by linking it
+# without liblzma, which libzip needs for XZ, so it would take libzip for one older
+# than 1.7 and leave out ZipArchive::isCompressionMethodSupported().
 # StaticPHP's craft command only forwards string-valued options like retry.
 craft_file() {
   cat <<EOF
@@ -351,6 +354,7 @@ EOF
   ac_cv_func_memset_s: "no"
   ac_cv_header_unix_h: "no"
   with_mhash: "yes"
+  ac_cv_lib_zip_zip_compression_method_supported: "yes"
 craft-options:
   download: $1
   build: $2

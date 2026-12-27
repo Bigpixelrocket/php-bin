@@ -11,6 +11,7 @@ fileinfo
 filter
 ftp
 gd
+gettext
 gmp
 iconv
 imap
