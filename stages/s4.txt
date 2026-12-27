@@ -17,6 +17,7 @@ imap
 intl
 ldap
 lz4
+mbregex
 mbstring
 mysqli
 opcache

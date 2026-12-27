@@ -1,0 +1,19 @@
+# Optional libraries the s4 build links, one per line.
+#
+# StaticPHP builds a library that an extension only suggests when something else
+# in the build needs it, so a feature can vanish with an unrelated extension: gd
+# reads and writes JPEG, WebP, and FreeType text only while these libraries are
+# present. Naming a library here builds it on every branch, whatever else that
+# branch leaves out. scripts/verify-features.php checks the features they give.
+
+# gd: imagejpeg(), imagewebp(), imageavif(), and imagettftext().
+freetype
+libavif
+libjpeg
+libwebp
+
+# curl: HTTP/2.
+nghttp2
+
+# zip: XZ and LZMA archive entries.
+xz

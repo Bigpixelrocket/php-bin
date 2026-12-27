@@ -3,7 +3,7 @@
 # Run a packaged Linux archive on the glibc distributions it promises to support,
 # each in its own container: PHP starts, `php -m` with every default-on shared
 # extension equals the branch's module list, every shared extension loads cleanly
-# on its own, and HTTPS works through both OpenSSL streams and curl once
+# on its own, scripts/verify-features.php passes, and HTTPS works through both OpenSSL streams and curl once
 # openssl.cafile and curl.cainfo name the distribution's CA bundle. A last Debian
 # run repeats every check with PHP under QEMU on the architecture's baseline CPU.
 # Every image is pinned by digest, and a failed pull is retried.
@@ -207,6 +207,13 @@ else
   status=1
 fi
 
+if features="$($PHP -n /in/verify-features.php 2>&1)"; then
+  echo "ok $features"
+else
+  echo "FAIL $features"
+  status=1
+fi
+
 bundle=""
 for candidate in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt \
   /etc/ssl/cert.pem /etc/ssl/ca-bundle.pem; do
@@ -297,6 +304,7 @@ for run in "${RUNS[@]}"; do
     -v "$WORK_DIR/php:/opt/php-bin:ro" \
     -v "$WORK_DIR/inside.sh:/in/inside.sh:ro" \
     -v "$WORK_DIR/flags.txt:/in/flags.txt:ro" \
+    -v "$SCRIPT_DIR/verify-features.php:/in/verify-features.php:ro" \
     -v "$WORK_DIR/absolute.txt:/in/absolute.txt:ro" \
     "$image" sh /in/inside.sh > "$log" 2>&1 || result=$?
   sed '/^--- modules$/,/^--- end$/d' "$log"

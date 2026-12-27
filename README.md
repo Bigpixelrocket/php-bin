@@ -161,6 +161,15 @@ every `.so` must need no shared library outside glibc (`libc`, `libm`, `libdl`,
 glibc symbol newer than 2.17, and every symbol a `.so` leaves undefined must be
 defined by `bin/php` or by an extension it requires.
 
+A module name says nothing about what was compiled into the module, so two more
+checks run before the gate. `scripts/verify-functions.php` compares the binary
+with the stub files of the PHP source it was built from and fails on any function
+or method they declare and the build lacks, except the ones it lists with a
+reason. `scripts/verify-features.php` uses what no function name shows, such as
+gd's image formats, HTTP/2 in curl, and zip's compression methods. The libraries
+behind those features are named in [`stages/s4-libs.txt`](stages/s4-libs.txt), so
+they are built whatever else a branch leaves out.
+
 When the gate is green, package the build with its full PHP patch version:
 
 ```bash
@@ -170,8 +179,8 @@ scripts/package.sh .build/8.4/s4/buildroot/bin/php 8.4.5
 On Linux, `scripts/smoke-test-linux.sh` then runs the archive in Docker
 containers of Fedora, Ubuntu 16.04 and current, Debian stable, Gentoo, and, on
 x86_64, Arch Linux. Each checks `php -v`, the exact module list, every shared
-extension, PHP's `crypt()` and `password_hash()`, and HTTPS through OpenSSL
-streams and curl. A last Debian run repeats those checks with PHP under QEMU on
+extension, PHP's `crypt()` and `password_hash()`, the features in
+`scripts/verify-features.php`, and HTTPS through OpenSSL streams and curl. A last Debian run repeats those checks with PHP under QEMU on
 the architecture's baseline CPU, since every container shares the build
 machine's CPU and could not catch an instruction older CPUs lack. It needs
 Docker; set `DOCKER="sudo docker"` where Docker needs root:

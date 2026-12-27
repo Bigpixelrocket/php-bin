@@ -36,5 +36,7 @@
 /scripts/install-build-deps.sh @loadinglucian
 /scripts/attribute-build-failure @loadinglucian
 /scripts/smoke-test-linux.sh @loadinglucian
+/scripts/verify-features.php @loadinglucian
+/scripts/verify-functions.php @loadinglucian
 /.spc-version @loadinglucian
 /.spc-sha256 @loadinglucian

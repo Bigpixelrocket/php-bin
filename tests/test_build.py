@@ -253,6 +253,16 @@ class BuildScriptTests(unittest.TestCase):
         self.assertNotIn("xdebug", listed)
         self.assertIn("imagick", listed)
 
+    def test_library_features_do_not_depend_on_which_extensions_a_branch_leaves_out(self):
+        self.write_list("8.6", "core\n!imagick\n!imap\n")
+        self.build("8.6.0", PHP_SOURCE="tag")
+        for step in ("download", "build"):
+            craft = (self.root / f".build/8.6.0/s4/craft-{step}.yml").read_text()
+            libraries = re.search(r"^libs: (.*)$", craft, re.M).group(1).split(",")
+            self.assertEqual(["freetype", "libavif", "libjpeg", "libwebp", "nghttp2", "xz"], libraries)
+            self.assertIn("mbregex", re.search(r"^extensions: (.*)$", craft, re.M).group(1).split(","))
+            self.assertIn('  with_mhash: "yes"\n', craft)
+
     def test_leaving_out_a_requirement_without_its_dependent_fails_the_build(self):
         self.write_list("8.6", "core\n!igbinary\n")
         result = self.build("8.6.0", PHP_SOURCE="tag")
