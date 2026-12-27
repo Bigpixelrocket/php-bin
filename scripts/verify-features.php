@@ -97,8 +97,8 @@ $check('openssl', 'AES-256-GCM', static function (): bool {
     return openssl_decrypt($sealed, 'aes-256-gcm', str_repeat('k', 32), OPENSSL_RAW_DATA, str_repeat('n', 12), $tag) === 'x';
 });
 $check('openssl', 'TLS 1.2 and 1.3 streams', static fn () => array_diff(['tlsv1.2', 'tlsv1.3'], stream_get_transports()) === []);
-$check('phar', 'gzip', static fn () => Phar::canCompress(Phar::GZ));
-$check('phar', 'OpenSSL signatures', static fn () => !extension_loaded('openssl')
+$check('zlib', 'phar compression', static fn () => !extension_loaded('phar') || Phar::canCompress(Phar::GZ));
+$check('openssl', 'phar signatures', static fn () => !extension_loaded('phar')
     || in_array('OpenSSL', Phar::getSupportedSignatures(), true));
 $check('bz2', 'phar compression', static fn () => !extension_loaded('phar') || Phar::canCompress(Phar::BZ2));
 
@@ -110,14 +110,15 @@ $check('sqlite3', 'FTS5, R*Tree, JSON, and math', static function (): bool {
 
     return $database->querySingle("SELECT json_extract('{\"a\": 2}', '$.a') + sqrt(4)") === 4.0;
 });
-$check('mysqlnd', 'TLS and caching_sha2_password', static function (): bool {
+$mysqlnd = static function (string $line): bool {
     ob_start();
     phpinfo(INFO_MODULES);
-    $modules = ob_get_clean();
 
-    return str_contains($modules, 'core SSL => supported')
-        && str_contains($modules, 'auth_plugin_caching_sha2_password');
-});
+    return str_contains(ob_get_clean(), $line);
+};
+$check('mysqlnd', 'TLS', static fn () => $mysqlnd('core SSL => supported'));
+$check('openssl', 'mysqlnd caching_sha2_password', static fn () => !extension_loaded('mysqlnd')
+    || $mysqlnd('auth_plugin_caching_sha2_password'));
 
 $check('intl', 'full locale data', static fn () => count(ResourceBundle::getLocales('')) > 700
     && (new NumberFormatter('de_DE', NumberFormatter::DECIMAL))->format(1234.5) === '1.234,5'
