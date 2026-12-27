@@ -115,6 +115,9 @@ class BuildScriptTests(unittest.TestCase):
         self.calls = self.scratch / "calls.txt"
         self.env = {
             **os.environ,
+            # Homebrew's bash asks macOS for the language when no locale is set, which
+            # sometimes crashes it after a fork.
+            "LC_ALL": "C",
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "SPC_BIN": str(bin_dir / "spc"),
             "SPC_CALLS": str(self.calls),

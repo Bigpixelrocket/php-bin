@@ -25,8 +25,9 @@ class VerifyFunctionsTests(unittest.TestCase):
         (folder / f"{name}.stub.php").write_text(f"<?php\n\n{body}\n")
 
     def verify(self):
+        # No -n here: some Linux distributions load the tokenizer from their php.ini folder.
         return subprocess.run(
-            [PHP, "-n", str(ROOT / "scripts/verify-functions.php"), str(self.source)],
+            [PHP, str(ROOT / "scripts/verify-functions.php"), str(self.source)],
             capture_output=True, text=True, check=False,
         )
 
