@@ -13,7 +13,7 @@ for each.
 - `tidy`: almost no package needs it, and `dom` parses and repairs HTML.
 - `odbc`, `pdo_dblib`, and `snmp`: each needs another driver or library on every
   machine or in every build, for a few optional adapters. `pdo_sqlsrv` covers SQL
-  Server.
+  Server on the branches it builds on.
 - curl has no HTTP/3, which needs two more libraries while servers that offer it
   offer HTTP/2 as well; no internationalized domain names, which intl's
   `idn_to_ascii()` converts first; no Kerberos, which only company networks use;

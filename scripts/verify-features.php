@@ -43,7 +43,9 @@ $check = static function (string $module, string $feature, callable $works) use 
 $check('mbstring', 'regular expressions', static fn () => in_array('mbregex', $argv, true) || mb_split('\s+', 'één twee') === ['één', 'twee']
     && mb_ereg_replace('[é]', 'e', 'één') === 'een');
 $check('standard', 'bcrypt passwords', static fn () => password_verify('x', password_hash('x', PASSWORD_BCRYPT)));
-$check('sodium', 'Argon2id passwords', static fn () => password_verify('x', password_hash('x', PASSWORD_ARGON2ID)));
+// OpenSSL provides Argon2 from PHP 8.4 on, and sodium on every branch.
+$argon2 = extension_loaded('sodium') || (PHP_VERSION_ID >= 80400 && extension_loaded('openssl'));
+$check('standard', 'Argon2id passwords', static fn () => !$argon2 || password_verify('x', password_hash('x', PASSWORD_ARGON2ID)));
 
 foreach (['gif', 'png', 'jpeg', 'webp', 'avif', 'bmp'] as $format) {
     $check('gd', $format, static function () use ($format): bool {

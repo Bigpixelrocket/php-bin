@@ -52,10 +52,11 @@ const ABSENT_ON = [
 const ABSENT_ON_ARM_BEFORE_84 = ['sodium_crypto_aead_aes256gcm_*'];
 
 // Functions an extension of the build recipe adds to another module, absent when a
-// branch leaves that extension out. An extension that is a module needs no entry: a
+// branch leaves that extension out. An extension's own functions need no entry: a
 // module that is not loaded is not checked.
 const ADDED_BY = [
     'mbregex' => ['mb_ereg*', 'mb_regex_*', 'mb_split'],
+    'openssl' => ['ftp_ssl_connect'],
 ];
 
 /**
@@ -125,6 +126,12 @@ $leftOut = array_slice($argv, 2);
 if (!is_dir("$source/ext/standard")) {
     fwrite(STDERR, "Usage: php -n verify-functions.php <php-src folder> [left-out extension...]\n");
     exit(2);
+}
+
+// The module gate decides whether a branch may leave the tokenizer out.
+if (!extension_loaded('tokenizer')) {
+    echo "Function check skipped: this build has no tokenizer to read the stubs with.\n";
+    exit(0);
 }
 
 // Two modules are not named like their source folder.

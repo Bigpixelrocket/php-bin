@@ -599,7 +599,7 @@ attempt_libraries() {
 attempt=1
 # The library set the installed libraries were built for. Leaving an extension out
 # can shrink it, and a library built while another was present may still link
-# against it, as libcurl does against libssh2.
+# against it.
 built_libraries=""
 while true; do
   if (( attempt > 1 )) && [[ -n "$DISCOVER_DEADLINE" ]] && (( $(date +%s) >= DISCOVER_DEADLINE )); then

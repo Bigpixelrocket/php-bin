@@ -24,6 +24,8 @@ class VerifyFeaturesTests(unittest.TestCase):
         named = set(re.findall(r"^  - (\w+): ", result.stderr, re.M))
         self.assertLessEqual(named, loaded)
         self.assertEqual(1 if named else 0, result.returncode, result.stderr)
+        if not named:
+            self.assertRegex(result.stdout, r"passed: [1-9]\d* features")
 
 
 if __name__ == "__main__":

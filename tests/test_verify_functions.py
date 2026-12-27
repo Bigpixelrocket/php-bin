@@ -9,6 +9,9 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PHP = shutil.which("php")
+HAS_TOKENIZER = not PHP or "tokenizer" in subprocess.run(
+    [PHP, "-n", "-m"], capture_output=True, text=True, check=False,
+).stdout.split()
 
 
 @unittest.skipUnless(PHP or os.environ.get("CI"), "needs a php command")
@@ -71,6 +74,16 @@ class VerifyFunctionsTests(unittest.TestCase):
         result = self.verify("imap", "mbregex")
         self.assertIn("spl_optional()", result.stderr)
         self.assertNotIn("mb_split", result.stderr)
+
+    @unittest.skipIf(HAS_TOKENIZER, "needs a php whose tokenizer comes from php.ini")
+    def test_a_build_without_a_tokenizer_is_not_checked(self):
+        self.stub("spl", "function spl_optional(): void {}")
+        result = subprocess.run(
+            [PHP, "-n", str(ROOT / "scripts/verify-functions.php"), str(self.source)],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("Function check skipped", result.stdout)
 
     def test_stubs_that_are_no_longer_found_fail_instead_of_passing(self):
         self.stub("standard", "function strlen(string $string): int {}")
