@@ -168,7 +168,8 @@ or method they declare and the build lacks, except the ones it lists with a
 reason. `scripts/verify-features.php` uses what no function name shows, such as
 gd's image formats, HTTP/2 in curl, and zip's compression methods. The libraries
 behind those features are named in [`stages/s4-libs.txt`](stages/s4-libs.txt), so
-they are built whatever else a branch leaves out.
+they are built whatever else a branch leaves out. Neither check asks for an
+extension the branch's list leaves out with a `!` line.
 
 When the gate is green, package the build with its full PHP patch version:
 
@@ -223,14 +224,14 @@ The watcher adds the branch to `support-policy.json` and writes
 `expected-modules/<branch>.txt` from a discovery build on every platform:
 whatever builds on the new branch, with a `!<extension>` line for each optional
 extension that does not compile there yet on any platform and was left out
-everywhere. `mise-php` regenerates its support snapshot from the new policy. The
-branch merges only after its first release builds on every platform and passes
-the exact module comparison against that list, and every later release of the
-branch is held to the same list. The upstream canary
-reports when a left-out extension compiles again, with the list edit that
-adds it back by pull request. Publication waits for readiness
-records tied to the same action key, evidence digests, php-bin policy commit,
-and exact repository commits.
+everywhere. `mise-php` regenerates its support snapshot from the new policy.
+The branch merges only after its first release builds on every platform and
+passes the function and feature checks and the exact module comparison against
+that list, and every later release of the branch is held to the same list. The
+upstream canary reports when a left-out extension compiles again, with the list
+edit that adds it back by pull request. Publication waits for readiness records
+tied to the same action key, evidence digests, php-bin policy commit, and exact
+repository commits.
 
 A new major such as PHP `9.0` follows the same process unchanged: no validator,
 regular expression, or policy file is anchored to PHP 8, so any maintained

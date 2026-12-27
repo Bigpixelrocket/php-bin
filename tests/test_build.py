@@ -257,12 +257,14 @@ class BuildScriptTests(unittest.TestCase):
         self.assertIn("imagick", listed)
 
     def test_library_features_do_not_depend_on_which_extensions_a_branch_leaves_out(self):
-        self.write_list("8.6", "core\n!imagick\n!imap\n")
+        self.write_list("8.6", "core\n!brotli\n!bz2\n!imagick\n!imap\n!ssh2\n!zstd\n")
         self.build("8.6.0", PHP_SOURCE="tag")
         for step in ("download", "build"):
             craft = (self.root / f".build/8.6.0/s4/craft-{step}.yml").read_text()
             libraries = re.search(r"^libs: (.*)$", craft, re.M).group(1).split(",")
-            self.assertEqual(["freetype", "libavif", "libjpeg", "libwebp", "nghttp2", "xz"], libraries)
+            self.assertEqual([
+                "freetype", "libavif", "libjpeg", "libwebp", "brotli", "libssh2", "nghttp2", "zstd", "bzip2", "xz",
+            ], libraries)
             self.assertIn("mbregex", re.search(r"^extensions: (.*)$", craft, re.M).group(1).split(","))
             self.assertIn('  with_mhash: "yes"\n', craft)
             self.assertIn('  ac_cv_lib_zip_zip_compression_method_supported: "yes"\n', craft)

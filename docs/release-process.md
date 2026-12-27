@@ -59,8 +59,9 @@ A human changes what gets built, never how it gets released:
    also needs its archive's `sha256=` digest (see that file's header).
 3. Run `scripts/build.sh <minor> s4` on macOS arm64, Linux x86_64, and Linux
    aarch64 (or dispatch the `Build PHP spike` workflow, which builds all three).
-   The function and feature checks and the module gate must pass on each, with a macOS 26.0 deployment target on
-   macOS and the glibc 2.17 checks on Linux, for the binary and every `.so`.
+   The function and feature checks and the module gate must pass on each, with a
+   macOS 26.0 deployment target on macOS and the glibc 2.17 checks on Linux, for
+   the binary and every `.so`.
 4. Package each build with `scripts/package.sh`, run
    `scripts/smoke-test-linux.sh` on each Linux archive, and install the macOS
    archive through `mise-php` from a local server to confirm `php --ini` and

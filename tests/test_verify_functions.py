@@ -24,10 +24,10 @@ class VerifyFunctionsTests(unittest.TestCase):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{name}.stub.php").write_text(f"<?php\n\n{body}\n")
 
-    def verify(self):
+    def verify(self, *left_out):
         # No -n here: some Linux distributions load the tokenizer from their php.ini folder.
         return subprocess.run(
-            [PHP, str(ROOT / "scripts/verify-functions.php"), str(self.source)],
+            [PHP, str(ROOT / "scripts/verify-functions.php"), str(self.source), *left_out],
             capture_output=True, text=True, check=False,
         )
 
@@ -65,6 +65,12 @@ class VerifyFunctionsTests(unittest.TestCase):
     def test_a_module_the_build_does_not_have_is_not_checked(self):
         self.stub("no_such_module", "function no_such_function(): void {}")
         self.assertEqual(0, self.verify().returncode)
+
+    def test_functions_of_a_left_out_extension_that_is_no_module_are_not_required(self):
+        self.stub("spl", "function mb_split(string $pattern): array {}\nfunction spl_optional(): void {}")
+        result = self.verify("imap", "mbregex")
+        self.assertIn("spl_optional()", result.stderr)
+        self.assertNotIn("mb_split", result.stderr)
 
     def test_stubs_that_are_no_longer_found_fail_instead_of_passing(self):
         self.stub("standard", "function strlen(string $string): int {}")

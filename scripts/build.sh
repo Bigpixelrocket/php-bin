@@ -926,8 +926,10 @@ verify_shared_extensions() {
 # The module gates below compare names, which say nothing about what was compiled
 # into a module. Only s4 builds everything a release ships.
 if [[ "$STAGE" == "s4" ]]; then
-  "$PHP_BIN" -n "$SCRIPT_DIR/verify-functions.php" "$BUILD_DIR/source/php-src"
-  "$PHP_BIN" -n "$SCRIPT_DIR/verify-features.php"
+  # shellcheck disable=SC2086 # one extension name per word
+  "$PHP_BIN" -n "$SCRIPT_DIR/verify-functions.php" "$BUILD_DIR/source/php-src" $UNBUILT
+  # shellcheck disable=SC2086
+  "$PHP_BIN" -n "$SCRIPT_DIR/verify-features.php" $UNBUILT
 fi
 
 if [[ -n "$SHARED_ROWS" ]]; then

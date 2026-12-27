@@ -9,7 +9,7 @@
  * so the difference between those files and the running binary is what the build left
  * out. Everything left out on purpose is in ABSENT, with the reason.
  *
- * Usage: php -n verify-functions.php <php-src folder>
+ * Usage: php -n verify-functions.php <php-src folder> [left-out extension...]
  */
 
 // Names are lowercase; `*` matches any run of characters.
@@ -31,7 +31,7 @@ const ABSENT = [
     'ldap_sasl_bind' => 'needs Cyrus SASL, whose mechanisms are plugins a static build cannot load',
 ];
 
-// Functions only some supported platforms or CPUs have.
+// Functions only some supported platforms have.
 const ABSENT_ON = [
     'Darwin' => [
         'pcntl_getcpu',
@@ -46,8 +46,16 @@ const ABSENT_ON = [
         'pcntl_getqos_class',
         'pcntl_setqos_class',
     ],
-    // PHP 8.2 and 8.3 enable hardware AES-GCM on x86_64 only.
-    'arm64' => ['sodium_crypto_aead_aes256gcm_*'],
+];
+
+// PHP 8.2 and 8.3 enable hardware AES-GCM on x86_64 only.
+const ABSENT_ON_ARM_BEFORE_84 = ['sodium_crypto_aead_aes256gcm_*'];
+
+// Functions an extension of the build recipe adds to another module, absent when a
+// branch leaves that extension out. An extension that is a module needs no entry: a
+// module that is not loaded is not checked.
+const ADDED_BY = [
+    'mbregex' => ['mb_ereg*', 'mb_regex_*', 'mb_split'],
 ];
 
 /**
@@ -94,12 +102,14 @@ function declared_callables(string $stub): array
     return $callables;
 }
 
-function is_absent_on_purpose(string $name): bool
+/** @param list<string> $leftOut */
+function is_absent_on_purpose(string $name, array $leftOut): bool
 {
     $patterns = [
         ...array_keys(ABSENT),
         ...(ABSENT_ON[PHP_OS_FAMILY] ?? []),
-        ...(in_array(php_uname('m'), ['arm64', 'aarch64'], true) ? ABSENT_ON['arm64'] : []),
+        ...(PHP_VERSION_ID < 80400 && in_array(php_uname('m'), ['arm64', 'aarch64'], true) ? ABSENT_ON_ARM_BEFORE_84 : []),
+        ...array_merge(...array_values(array_intersect_key(ADDED_BY, array_flip($leftOut)))),
     ];
     foreach ($patterns as $pattern) {
         if (fnmatch($pattern, strtolower($name), FNM_NOESCAPE)) {
@@ -111,8 +121,9 @@ function is_absent_on_purpose(string $name): bool
 }
 
 $source = $argv[1] ?? '';
+$leftOut = array_slice($argv, 2);
 if (!is_dir("$source/ext/standard")) {
-    fwrite(STDERR, "Usage: php -n verify-functions.php <php-src folder>\n");
+    fwrite(STDERR, "Usage: php -n verify-functions.php <php-src folder> [left-out extension...]\n");
     exit(2);
 }
 
@@ -135,7 +146,7 @@ foreach ($folders as $folder) {
             $exists = str_contains($callable, '::')
                 ? method_exists(...explode('::', $callable))
                 : function_exists($callable);
-            if (!$exists && !is_absent_on_purpose($callable)) {
+            if (!$exists && !is_absent_on_purpose($callable, $leftOut)) {
                 $missing[] = basename($folder) . ": $callable()";
             }
         }
