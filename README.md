@@ -250,7 +250,8 @@ build. That build is unsupported: it gets no more fixes, not even for security
 problems, and `mise-php` says so when it installs one.
 
 The oldest branch with builds is PHP 8.2. There are none for PHP 8.1, 7.4, or
-older, because PHP no longer fixes security problems in those branches.
+older, because PHP had already ended support for them when `php-bin` published
+its first builds.
 
 Runtime packages required by particular extensions are documented in
 [`docs/runtime-deps.md`](docs/runtime-deps.md). The build and release workflow
