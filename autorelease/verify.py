@@ -614,9 +614,16 @@ class Verifier:
             re.findall(r'"(\d+\.\d+)"', policy) == maintained,
             "the plugin maintained branch set is not the reviewed support snapshot",
         )
-        assert_true("is_supported_version" in available, "EOL versions can be discovered")
+        assert_true(
+            "is_supported_version" in available and "is_ended_version" in available,
+            "discovery is not limited to maintained and ended branches",
+        )
+        assert_true(
+            "M.is_ended_version" in releases and "is_ended_version" in (self.mise_root / "hooks/post_install.lua").read_text(),
+            "an install from an ended branch is not marked as unsupported",
+        )
         assert_true("is_exact_stable_version" in install, "historical exact installation is blocked")
-        (directory / "eol-policy.txt").write_text("discovery=maintained-only\ninstallation=exact-stable-history\npublication=maintained-only\n")
+        (directory / "eol-policy.txt").write_text("discovery=maintained-and-ended\ninstallation=exact-stable-history\npublication=maintained-only\n")
         return ["eol-policy.txt"]
 
     def a11(self, directory: pathlib.Path) -> list[str]:

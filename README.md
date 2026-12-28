@@ -11,10 +11,10 @@ server, DNS, databases, or a desktop UI.
 ## Status
 
 [![php-bin status](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fbigpixelrocket.github.io%2Fphp-bin%2Fstatus.json&query=%24.summary&label=php-bin)](https://bigpixelrocket.github.io/php-bin/)
+[![PHP 8.6](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fbigpixelrocket.github.io%2Fphp-bin%2Fstatus.json&query=%24.badges%5B%278.6%27%5D&label=PHP%208.6)](https://bigpixelrocket.github.io/php-bin/)
 [![PHP 8.5](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fbigpixelrocket.github.io%2Fphp-bin%2Fstatus.json&query=%24.badges%5B%278.5%27%5D&label=PHP%208.5)](https://bigpixelrocket.github.io/php-bin/)
 [![PHP 8.4](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fbigpixelrocket.github.io%2Fphp-bin%2Fstatus.json&query=%24.badges%5B%278.4%27%5D&label=PHP%208.4)](https://bigpixelrocket.github.io/php-bin/)
 [![PHP 8.3](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fbigpixelrocket.github.io%2Fphp-bin%2Fstatus.json&query=%24.badges%5B%278.3%27%5D&label=PHP%208.3)](https://bigpixelrocket.github.io/php-bin/)
-[![PHP 8.2](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fbigpixelrocket.github.io%2Fphp-bin%2Fstatus.json&query=%24.badges%5B%278.2%27%5D&label=PHP%208.2)](https://bigpixelrocket.github.io/php-bin/)
 [![Last checked](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fbigpixelrocket.github.io%2Fphp-bin%2Fstatus.json&query=%24.checkedAt&label=last%20checked)](https://bigpixelrocket.github.io/php-bin/)
 
 The badges read the status document the watcher publishes every 12 hours to
@@ -23,7 +23,9 @@ maintained branch it gives php.net's newest release, the newest php-bin
 release, and whether php-bin is current; its shape is
 [`schemas/autorelease-status.schema.json`](schemas/autorelease-status.schema.json).
 A dashboard should read that document and alert when its `checkedAt` is older
-than about 24 hours. A newly maintained branch needs its badge added here.
+than about 24 hours. The document covers maintained branches only, so a newly
+maintained branch needs its badge added here, and a branch that reaches end of
+life needs its badge removed.
 
 Public releases for macOS arm64, Linux x86_64, and Linux aarch64 are available
 for every maintained PHP branch. See
@@ -201,9 +203,9 @@ input, so refreshing it rebuilds nothing.
 
 ## Publishing and recovery policy
 
-Only branches maintained upstream are discoverable and eligible for new
-publication. Exact historical versions remain installable while their
-immutable assets exist. Protected controls always change through reviewed pull
+Only branches maintained upstream are eligible for new publication. Every
+published version stays discoverable and installable while its immutable assets
+exist, also after its branch reached end of life. Protected controls always change through reviewed pull
 requests.
 
 ### New patch on a supported branch
@@ -240,10 +242,16 @@ major and minor is admissible without a code change.
 ### End-of-life branches
 
 When captured upstream evidence shows EOL, the same unattended path stops new
-publication for that branch and delists it: admitted changes remove its
-shorthand and active build support in both repositories. Nothing is deleted or
-retracted. Every already-published GitHub Release stays immutable, and exact
-historical installation of those versions keeps working indefinitely.
+publication for that branch: admitted changes remove it from the maintained
+branches in both repositories. Nothing is deleted or retracted. Every
+already-published GitHub Release stays immutable, and `mise-php` keeps listing
+those versions, so a shorthand such as `php@8.2` installs the branch's last
+build. That build is unsupported: it gets no more fixes, not even for security
+problems, and `mise-php` says so when it installs one.
+
+The oldest branch with builds is PHP 8.2. There are none for PHP 8.1, 7.4, or
+older, because PHP had already ended support for them when `php-bin` published
+its first builds.
 
 Runtime packages required by particular extensions are documented in
 [`docs/runtime-deps.md`](docs/runtime-deps.md). The build and release workflow

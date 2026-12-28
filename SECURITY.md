@@ -3,7 +3,8 @@
 ## Supported versions
 
 Only artifacts attached to the latest release revision of each maintained PHP
-minor are supported.
+minor are supported. The builds of a branch that reached end of life stay
+available, but they get no more fixes, not even for security problems.
 
 ## Reporting a vulnerability
 
