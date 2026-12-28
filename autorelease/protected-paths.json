@@ -40,6 +40,8 @@
     "scripts/install-build-deps.sh",
     "scripts/attribute-build-failure",
     "scripts/smoke-test-linux.sh",
+    "scripts/verify-features.php",
+    "scripts/verify-functions.php",
     ".spc-version",
     ".spc-sha256"
   ]

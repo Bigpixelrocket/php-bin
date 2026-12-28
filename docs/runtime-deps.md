@@ -4,6 +4,24 @@ The CLI executable is built to be as self-contained as practical. A module can
 be present in `php -m` while still requiring a service, driver, or operating
 system package for a particular connection or feature.
 
+## Features left out
+
+Some modules and parts of modules are missing on purpose.
+`scripts/verify-functions.php` holds the full list of functions, with the reason
+for each.
+
+- `tidy`: almost no package needs it, and `dom` parses and repairs HTML.
+- `odbc`, `pdo_dblib`, and `snmp`: each needs another driver or library on every
+  machine or in every build, for a few optional adapters. `pdo_sqlsrv` covers SQL
+  Server on the branches it builds on.
+- curl has no HTTP/3, which needs two more libraries while servers that offer it
+  offer HTTP/2 as well; no internationalized domain names, which intl's
+  `idn_to_ascii()` converts first; no Kerberos, which only company networks use;
+  and no public suffix list, which only narrows the cookies it accepts.
+- ldap has no SASL bind, whose mechanisms are plugins a static build cannot load.
+- gd reads no XPM files, which would need X11 libraries.
+- `pcntl_setns()` needs glibc 2.36, and the Linux builds run from glibc 2.17 on.
+
 ## Shared extensions
 
 Shared extensions load from each install's `bin/php.ini`. One that is turned off

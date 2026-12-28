@@ -1,0 +1,24 @@
+# Optional libraries the s4 build links, one per line.
+#
+# StaticPHP builds a library that an extension only suggests when something
+# else in the build needs it, so a feature can vanish with an unrelated
+# extension: gd reads and writes JPEG, WebP, and FreeType text only while these
+# libraries are present, and curl speaks SFTP only while libssh2 is. Naming a
+# library here builds it on every branch, whatever else that branch leaves out.
+# scripts/verify-features.php checks the features they give.
+
+# gd: imagejpeg(), imagewebp(), imageavif(), and imagettftext().
+freetype
+libavif
+libjpeg
+libwebp
+
+# curl: Brotli and Zstandard responses, SFTP and SCP, and HTTP/2.
+brotli
+libssh2
+nghttp2
+zstd
+
+# zip: BZIP2, XZ, and LZMA archive entries; Zstandard ones use zstd above.
+bzip2
+xz

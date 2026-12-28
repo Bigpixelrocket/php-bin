@@ -52,13 +52,16 @@ A human changes what gets built, never how it gets released:
    It lists every module loaded by default: the static binary plus the
    default-on shared extensions.
 2. Update the recipe: `stages/s4.txt` for modules compiled into the binary,
+   `stages/s4-libs.txt` for the optional libraries that give those modules
+   features (add the feature to `scripts/verify-features.php` too),
    `stages/s4-shared.txt` for shared extensions, their default state, and
    the stable release each new extension is pinned to. A pin hosted on GitHub
    also needs its archive's `sha256=` digest (see that file's header).
 3. Run `scripts/build.sh <minor> s4` on macOS arm64, Linux x86_64, and Linux
    aarch64 (or dispatch the `Build PHP spike` workflow, which builds all three).
-   The module gate must pass on each, with a macOS 26.0 deployment target on
-   macOS and the glibc 2.17 checks on Linux, for the binary and every `.so`.
+   The function and feature checks and the module gate must pass on each, with a
+   macOS 26.0 deployment target on macOS and the glibc 2.17 checks on Linux, for
+   the binary and every `.so`.
 4. Package each build with `scripts/package.sh`, run
    `scripts/smoke-test-linux.sh` on each Linux archive, and install the macOS
    archive through `mise-php` from a local server to confirm `php --ini` and

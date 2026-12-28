@@ -79,6 +79,8 @@ STAGE="${2:-s4}"
 STAGE_FILE="$PROJECT_ROOT/stages/$STAGE.txt"
 # Only stages with a companion list build shared extensions; see its header.
 SHARED_FILE="$PROJECT_ROOT/stages/$STAGE-shared.txt"
+# Optional libraries StaticPHP would otherwise leave out; see its header.
+LIBRARIES_FILE="$PROJECT_ROOT/stages/$STAGE-libs.txt"
 SPC_BIN="${SPC_BIN:-$PROJECT_ROOT/.spc/spc}"
 BUILD_DIR="$PROJECT_ROOT/.build/$BUILD_TARGET/$STAGE"
 
@@ -133,6 +135,10 @@ if [[ -n "$DISCOVER_RESUME" ]]; then
     echo "$DISCOVER_RESUME names an invalid extension." >&2
     exit 1
   fi
+fi
+LIBRARIES=""
+if [[ -f "$LIBRARIES_FILE" ]]; then
+  LIBRARIES="$(grep -Ev '^[[:space:]]*(#|$)' "$LIBRARIES_FILE" | paste -sd, -)"
 fi
 FULL_SHARED_ROWS=""
 if [[ -f "$SHARED_FILE" ]]; then
@@ -264,6 +270,12 @@ fetch_pinned_sources() {
 # ac_cv_header_unix_h stops configure from picking up c-client's unix.h, which
 # would otherwise leave HAVE_UNIX_H in the shipped php_config.h and break
 # user-built extensions.
+# with_mhash answers configure's --with-mhash, which StaticPHP has no option for:
+# the mhash functions wrap PHP's own hash extension, and older applications, such
+# as those that send mail through SwiftMailer, still call them.
+# configure tests for libzip's zip_compression_method_supported() by linking it
+# without liblzma, which libzip needs for XZ, so it would take libzip for one older
+# than 1.7 and leave out ZipArchive::isCompressionMethodSupported().
 # StaticPHP's craft command only forwards string-valued options like retry.
 craft_file() {
   cat <<EOF
@@ -272,6 +284,9 @@ extensions: $EXTENSIONS
 EOF
   if [[ -n "$SHARED_EXTENSIONS" ]]; then
     echo "shared-extensions: $SHARED_EXTENSIONS"
+  fi
+  if [[ -n "$LIBRARIES" ]]; then
+    echo "libs: $LIBRARIES"
   fi
   cat <<EOF
 sapi: cli
@@ -338,6 +353,8 @@ EOF
   cat <<EOF
   ac_cv_func_memset_s: "no"
   ac_cv_header_unix_h: "no"
+  with_mhash: "yes"
+  ac_cv_lib_zip_zip_compression_method_supported: "yes"
 craft-options:
   download: $1
   build: $2
@@ -582,7 +599,7 @@ attempt_libraries() {
 attempt=1
 # The library set the installed libraries were built for. Leaving an extension out
 # can shrink it, and a library built while another was present may still link
-# against it, as libcurl does against libssh2.
+# against it.
 built_libraries=""
 while true; do
   if (( attempt > 1 )) && [[ -n "$DISCOVER_DEADLINE" ]] && (( $(date +%s) >= DISCOVER_DEADLINE )); then
@@ -905,6 +922,15 @@ verify_shared_extensions() {
 
   echo "Shared extension gate passed."
 }
+
+# The module gates below compare names, which say nothing about what was compiled
+# into a module. Only s4 builds everything a release ships.
+if [[ "$STAGE" == "s4" ]]; then
+  # shellcheck disable=SC2086 # one extension name per word
+  "$PHP_BIN" -n "$SCRIPT_DIR/verify-functions.php" "$BUILD_DIR/source/php-src" $UNBUILT
+  # shellcheck disable=SC2086
+  "$PHP_BIN" -n "$SCRIPT_DIR/verify-features.php" $UNBUILT
+fi
 
 if [[ -n "$SHARED_ROWS" ]]; then
   # package.sh reads $BUILD_DIR/shared-extensions.txt, the filtered list this

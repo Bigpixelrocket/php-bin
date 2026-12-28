@@ -11,12 +11,14 @@ fileinfo
 filter
 ftp
 gd
+gettext
 gmp
 iconv
 imap
 intl
 ldap
 lz4
+mbregex
 mbstring
 mysqli
 opcache
