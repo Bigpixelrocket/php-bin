@@ -28,8 +28,10 @@ WIDTH = 120
 
 def entry(line):
     # `scripts/notify-autorelease` keeps its state in HTML comments of the issue, so
-    # text from a build must not hold one.
-    line = line.replace("<!--", "<! --")
+    # text from a build must not hold one. Every name is printable ASCII: anything else
+    # is replaced, since the shell drops NUL bytes and could join a comment again, and
+    # so that WIDTH also counts bytes, which Linux limits per command argument.
+    line = re.sub(r"[^ -~]", "?", line).replace("<!--", "<! --")
     return line if len(line) <= WIDTH else f"{line[: WIDTH - 3]}..."
 
 

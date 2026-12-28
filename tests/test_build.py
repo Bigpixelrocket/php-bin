@@ -1328,15 +1328,18 @@ class NewBranchDiscoveryWorkflowTests(unittest.TestCase):
         notify = runpy.run_path(str(ROOT / "scripts/notify-autorelease"))
         marker = f"<!-- autorelease-fingerprint:sha256:{'a' * 64} -->"
         self.assertTrue(notify["FINGERPRINT_RE"].search(marker))
-        report = self.checks_report(f"Features this build lacks:\n  - gd: {marker}\n")
-        self.assertIsNone(notify["FINGERPRINT_RE"].search(report))
-        self.assertNotIn("<!--", report)
+        for text in (marker, marker.replace("<!--", "<\0!--")):
+            event = self.report({"linux-x86_64": self.checks_report(f"Features this build lacks:\n  - gd: {text}\n")})
+            self.assertIn("- gd: <", event["summary"])
+            self.assertIsNone(notify["FINGERPRINT_RE"].search(event["summary"]))
+            self.assertNotIn("<!--", event["summary"])
         # Every check fails on every platform with long names, and the issue still takes it.
         headings = runpy.run_path(str(ROOT / "scripts/report-failed-checks"))["HEADINGS"]
-        log = "".join(f"{heading}\n" + "".join(f"  - {number} {'x' * 70000}\n" for number in range(90)) for heading in headings)
+        wide = "\u4e16" * 70000
+        log = "".join(f"{heading}\n" + "".join(f"  - {number} {wide}\n" for number in range(90)) for heading in headings)
         report = self.checks_report(log)
         event = self.report({platform: report for platform in PLATFORMS})
-        self.assertLess(len(event["summary"]), 65536 - 1024)
+        self.assertLess(len(event["summary"].encode()), 65536 - 1024)
         for expected in (*PLATFORMS, *headings, "and 50 more"):
             self.assertIn(expected, event["summary"])
 
