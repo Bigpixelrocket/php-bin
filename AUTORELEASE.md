@@ -684,10 +684,11 @@ Retirement is the mirror image and equally unattended. A maintained branch
 whose supported-versions row is marked end of life becomes
 `branch_eol:<branch>:<security support end>`; the lifecycle edit removes it
 from `support-policy.json` and leaves its module list in place. That stops
-new builds and publication for the branch and delists it from
-`mise ls-remote` and branch-shorthand resolution. It removes nothing: every
-release already published stays immutable, and an exact version such as
-`8.2.32` installs exactly as before, indefinitely.
+new builds and publication for the branch. It removes nothing: every release
+already published stays immutable, `mise-php` keeps listing it, a shorthand such
+as `php@8.2` resolves to the branch's last build, and an exact version such as
+`8.2.32` installs exactly as before, indefinitely. `mise-php` marks an install
+from such a branch as no longer supported.
 
 A lifecycle run can fail after its edit merged but before its `php_bin_ready`
 record lands, for example in the build, the merge, or the record PR. A rerun
