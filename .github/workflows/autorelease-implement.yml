@@ -528,6 +528,13 @@ jobs:
             if ! grep -qE '^(Missing modules:|Unexpected modules:)' new-branch-build/module-diff.txt; then
               rm -f new-branch-build/module-diff.txt
             fi
+            # verify-functions.php and verify-features.php run before that comparison
+            # and name what they miss in the same way.
+            awk '
+              /^(Functions the PHP source declares but this build lacks|Features this build lacks):$/ { print; listed = 1; next }
+              listed && /^  - / { print; next }
+              { listed = 0 }
+            ' new-branch-build/build.log > new-branch-build/missing-features.txt
             exit "$status"
           fi
       # The first publish smoke-tests every Linux archive on each glibc distribution
@@ -540,7 +547,7 @@ jobs:
           ./scripts/package.sh ".build/$VERSION/s4/buildroot/bin/php" "$VERSION"
           ./scripts/validate-autorelease-archive --archive "$archive" --version "$VERSION"
           ./scripts/smoke-test-linux.sh "$archive" "expected-modules/${VERSION%.*}.txt"
-      - name: Retain the module comparison
+      - name: Retain the build reports
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
@@ -781,7 +788,8 @@ jobs:
 
   # Any failed phase stops here with one deduplicated owner issue on the action key.
   # A new branch whose build fails the exact module comparison carries that module
-  # diff, so the owner can correct expected-modules/<branch>.txt by pull request.
+  # diff, so the owner can correct expected-modules/<branch>.txt by pull request. One
+  # that fails the function or feature check carries the names that check misses.
   notify-failure:
     name: Notify actionable implementation failure
     needs: [preflight, discovery-scope, discover-1, discover-2, discover-3, discovery-union, discover-reconcile, discovery-final, implement, validate, build-new-branch, merge]
@@ -796,28 +804,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      # Only a failed branch build retains a module comparison; every other failure
-      # keeps the generic summary below.
-      - name: Download the module comparison
+      # Only a failed branch build retains what its checks reported; every other
+      # failure keeps the generic summary below.
+      - name: Download the build reports
         if: needs['build-new-branch'].result == 'failure'
         continue-on-error: true
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           pattern: new-branch-build-${{ github.run_id }}-*
           path: new-branch-build
-      # Each failed platform retains its own comparison; the issue carries them all,
-      # each under its platform.
-      - name: Combine the platforms' module comparisons
+      # Each failed platform retains its own reports; the issue carries them all, each
+      # under its platform.
+      - name: Combine the platforms' build reports
         if: needs['build-new-branch'].result == 'failure'
         run: |
           mkdir -p new-branch-build
-          for platform in macos-aarch64 linux-x86_64 linux-aarch64; do
-            diff="new-branch-build/new-branch-build-${{ github.run_id }}-$platform/module-diff.txt"
-            if [[ -s "$diff" ]]; then
-              printf '%s:\n' "$platform"
-              cat "$diff"
-            fi
-          done > new-branch-build/module-diff.txt
+          for report in missing-features.txt module-diff.txt; do
+            for platform in macos-aarch64 linux-x86_64 linux-aarch64; do
+              found="new-branch-build/new-branch-build-${{ github.run_id }}-$platform/$report"
+              if [[ -s "$found" ]]; then
+                printf '%s:\n' "$platform"
+                cat "$found"
+              fi
+            done > "new-branch-build/$report"
+          done
       - name: Create a structured event keyed on the admitted action
         env:
           ACTION_KEY: ${{ needs.implement.outputs.action_key || needs['discovery-scope'].outputs.action_key }}
@@ -832,14 +842,24 @@ jobs:
           else
             ./autorelease/control.py action-filename "$ACTION_KEY" > /dev/null
           fi
-          if [[ "$BUILD_RESULT" == "failure" && -s new-branch-build/module-diff.txt ]]; then
+          advice=""
+          if [[ "$BUILD_RESULT" == "failure" ]]; then
+            if [[ -s new-branch-build/missing-features.txt ]]; then
+              advice+=" It lacks functions or features that a release must have. Correct the recipe by pull request, or the check when PHP itself removed them."
+            fi
+            if [[ -s new-branch-build/module-diff.txt ]]; then
+              advice+=" It failed the exact module comparison against the copied module list. Correct expected-modules/${VERSION%.*}.txt by pull request."
+            fi
+          fi
+          if [[ -n "$advice" ]]; then
             state=needs_human
+            cat new-branch-build/missing-features.txt new-branch-build/module-diff.txt > new-branch-build/report.txt
             # The issue body is Markdown; the fence is built from octal escapes so the
             # format string holds no backquotes for the shell to misread.
             fence="$(printf '\140\140\140')"
-            summary="$(printf 'The first build of PHP %s failed the exact module comparison against the copied module list, so nothing was merged. Correct expected-modules/%s.txt by pull request; the next watcher run retries the branch.\n\n%stext\n%s\n%s\n\nRun: %s' \
-              "$VERSION" "${VERSION%.*}" "$fence" "$(head -n 200 new-branch-build/module-diff.txt)" "$fence" "$RUN_URL")"
-            fingerprint="module-diff:$(shasum -a 256 new-branch-build/module-diff.txt | awk '{print $1}')"
+            summary="$(printf 'The first build of PHP %s failed, so nothing was merged.%s The next watcher run retries the branch.\n\n%stext\n%s\n%s\n\nRun: %s' \
+              "$VERSION" "$advice" "$fence" "$(head -n 200 new-branch-build/report.txt)" "$fence" "$RUN_URL")"
+            fingerprint="build-report:$(shasum -a 256 new-branch-build/report.txt | awk '{print $1}')"
           else
             state=blocked
             # The merge job can fail after the lifecycle edit merged, so this summary

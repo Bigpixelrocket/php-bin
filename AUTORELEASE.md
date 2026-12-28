@@ -650,8 +650,8 @@ built for real at the validated commit on every platform, each of which must
 pass the function and feature checks (`scripts/verify-functions.php` and
 `scripts/verify-features.php`, which ask for nothing the list leaves out) and
 the exact module comparison against the list, and each Linux archive must pass
-the same distribution smoke test the release runs; the owner issue carries each
-failing platform's module diff. Every later build of the branch reads the same
+the same distribution smoke test the release runs; the owner issue carries what
+each failing platform's checks and module comparison found missing. Every later build of the branch reads the same
 list: a `!` line keeps the extension out, and the comparison stays exact, so a
 patch release never silently loses an extension the branch shipped. A list
 already on the base, such as one corrected by pull request, is used as it is
