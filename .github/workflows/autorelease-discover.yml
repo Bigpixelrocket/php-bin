@@ -145,12 +145,12 @@ jobs:
         if: failure() && steps.build.outcome == 'failure'
         run: |
           mkdir -p new-branch-build
-          ./scripts/report-failed-checks build.log > new-branch-build/report.txt
+          ./scripts/report-failed-checks build.log > "new-branch-build/$PLATFORM.txt"
       - name: Retain the build report
         if: failure() && steps.build.outcome == 'failure'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: new-branch-build-${{ github.run_id }}-discovery-${{ inputs.pass }}-${{ matrix.platform }}
+          name: new-branch-build-${{ github.run_id }}-${{ github.run_attempt }}-discovery-${{ inputs.pass }}-${{ matrix.platform }}
           path: new-branch-build/
           if-no-files-found: error
           retention-days: 90

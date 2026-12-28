@@ -514,7 +514,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           mkdir -p new-branch-build
-          ./scripts/build.sh "$VERSION" s4 2>&1 | tee new-branch-build/build.log
+          ./scripts/build.sh "$VERSION" s4 2>&1 | tee "new-branch-build/$PLATFORM.log"
       # The first publish smoke-tests every Linux archive on each glibc distribution
       # and baseline CPU it promises. Running the same test here stops a new branch
       # that fails it before its lifecycle edit merges, instead of in a publish run.
@@ -525,15 +525,15 @@ jobs:
           ./scripts/package.sh ".build/$VERSION/s4/buildroot/bin/php" "$VERSION"
           ./scripts/validate-autorelease-archive --archive "$archive" --version "$VERSION"
           ./scripts/smoke-test-linux.sh "$archive" "expected-modules/${VERSION%.*}.txt" 2>&1 \
-            | tee -a new-branch-build/build.log
+            | tee -a "new-branch-build/$PLATFORM.log"
       - name: Report what the checks found missing
-        if: failure() && hashFiles('new-branch-build/build.log') != ''
-        run: ./scripts/report-failed-checks new-branch-build/build.log > new-branch-build/report.txt
+        if: failure() && hashFiles('new-branch-build/*.log') != ''
+        run: ./scripts/report-failed-checks "new-branch-build/$PLATFORM.log" > "new-branch-build/$PLATFORM.txt"
       - name: Retain the build reports
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: new-branch-build-${{ github.run_id }}-${{ matrix.platform }}
+          name: new-branch-build-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.platform }}
           path: new-branch-build/
           if-no-files-found: error
           retention-days: 90
@@ -791,20 +791,21 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          pattern: new-branch-build-${{ github.run_id }}-*
+          # Only this attempt's reports: an earlier attempt's failure may be fixed.
+          pattern: new-branch-build-${{ github.run_id }}-${{ github.run_attempt }}-*
           path: new-branch-build
+          # Without this, one artifact alone lands in the path and several in a folder each.
+          merge-multiple: true
       # Each failed platform retains its own report; the issue carries them all, each
       # under its platform.
       - name: Combine the platforms' build reports
         run: |
           mkdir -p new-branch-build
           for platform in macos-aarch64 linux-x86_64 linux-aarch64; do
-            for found in new-branch-build/new-branch-build-${{ github.run_id }}-*"$platform"/report.txt; do
-              if [[ -s "$found" ]]; then
-                printf '%s:\n' "$platform"
-                cat "$found"
-              fi
-            done
+            if [[ -s "new-branch-build/$platform.txt" ]]; then
+              printf '%s:\n' "$platform"
+              cat "new-branch-build/$platform.txt"
+            fi
           done > new-branch-build/report.txt
       - name: Create a structured event keyed on the admitted action
         env:

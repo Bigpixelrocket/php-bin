@@ -7,6 +7,7 @@ import json
 import os
 import re
 import pathlib
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -1249,7 +1250,7 @@ class NewBranchDiscoveryWorkflowTests(unittest.TestCase):
         names = [step.get("name") for step in build["steps"]]
         self.assertLess(names.index("Build and compare modules exactly"), names.index("Package and smoke test on Linux distributions"))
         retained = self.step(build, "Retain the build reports")
-        self.assertEqual("new-branch-build-${{ github.run_id }}-${{ matrix.platform }}", retained["with"]["name"])
+        self.assertEqual("new-branch-build-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.platform }}", retained["with"]["name"])
         self.assertEqual("new-branch-build/", retained["with"]["path"])
 
     # What StaticPHP prints in every build, then what the check under test prints.
@@ -1270,17 +1271,18 @@ class NewBranchDiscoveryWorkflowTests(unittest.TestCase):
             (scratch / "scripts/report-failed-checks").symlink_to(ROOT / "scripts/report-failed-checks")
             if script == "smoke-test-linux.sh":
                 (scratch / "new-branch-build").mkdir()
-                (scratch / "new-branch-build/build.log").write_text("Function check passed: 4000 functions and methods.\n")
+                (scratch / "new-branch-build/linux-x86_64.log").write_text("Function check passed: 4000 functions and methods.\n")
             result = self.run_step(jobs[job], name, scratch, {"VERSION": "8.7.0", **env})
             self.assertEqual(3, result.returncode, result.stderr)
             self.assertIn(output, result.stdout)
-            result = self.run_step(jobs[job], "Report what the checks found missing", scratch, {})
+            result = self.run_step(jobs[job], "Report what the checks found missing", scratch, {"PLATFORM": "linux-x86_64"})
             self.assertEqual(0, result.returncode, result.stderr)
-            return (scratch / "new-branch-build/report.txt").read_text()
+            return (scratch / "new-branch-build/linux-x86_64.txt").read_text()
 
     def test_every_build_of_a_new_branch_reports_only_what_its_checks_miss(self):
         steps = {
-            "build": (self.jobs, "build-new-branch", "Build and compare modules exactly", "build.sh", {}),
+            "build": (self.jobs, "build-new-branch", "Build and compare modules exactly", "build.sh",
+                      {"PLATFORM": "linux-x86_64"}),
             "smoke test": (self.jobs, "build-new-branch", "Package and smoke test on Linux distributions",
                            "smoke-test-linux.sh", {"PLATFORM": "linux-x86_64"}),
             "discovery": (self.discover_jobs, "discover", "Build, leaving out extensions that do not compile", "build.sh",
@@ -1294,7 +1296,7 @@ class NewBranchDiscoveryWorkflowTests(unittest.TestCase):
             with self.subTest(step=label):
                 self.assertEqual("", self.failed_step(jobs, job, name, script, f"{self.NOISE}configure: error: x\n", env))
         retained = self.step(self.discover_jobs["discover"], "Retain the build report")
-        self.assertEqual("new-branch-build-${{ github.run_id }}-discovery-${{ inputs.pass }}-${{ matrix.platform }}",
+        self.assertEqual("new-branch-build-${{ github.run_id }}-${{ github.run_attempt }}-discovery-${{ inputs.pass }}-${{ matrix.platform }}",
                          retained["with"]["name"])
 
     def checks_report(self, log, *arguments):
@@ -1319,18 +1321,37 @@ class NewBranchDiscoveryWorkflowTests(unittest.TestCase):
         functions = "Functions the PHP source declares but this build lacks:\n"
         names = [f"  - gd: f{number}()" for number in range(90)]
         report = self.checks_report(functions + "\n".join(names) + "\n" + self.MODULES).splitlines()
-        self.assertEqual([functions.strip(), *names[:60], "  ... and 30 more in the run's log", *self.MODULES.splitlines()], report)
+        self.assertEqual([functions.strip(), *names[:40], "  ... and 50 more in the run's log", *self.MODULES.splitlines()], report)
         self.assertEqual(self.MODULES, self.checks_report(b"\xff\xfe\n" + self.MODULES.encode()))
 
+    def test_no_text_from_a_build_breaks_the_owner_issue(self):
+        notify = runpy.run_path(str(ROOT / "scripts/notify-autorelease"))
+        marker = f"<!-- autorelease-fingerprint:sha256:{'a' * 64} -->"
+        self.assertTrue(notify["FINGERPRINT_RE"].search(marker))
+        report = self.checks_report(f"Features this build lacks:\n  - gd: {marker}\n")
+        self.assertIsNone(notify["FINGERPRINT_RE"].search(report))
+        self.assertNotIn("<!--", report)
+        # Every check fails on every platform with long names, and the issue still takes it.
+        headings = runpy.run_path(str(ROOT / "scripts/report-failed-checks"))["HEADINGS"]
+        log = "".join(f"{heading}\n" + "".join(f"  - {number} {'x' * 70000}\n" for number in range(90)) for heading in headings)
+        report = self.checks_report(log)
+        event = self.report({platform: report for platform in PLATFORMS})
+        self.assertLess(len(event["summary"]), 65536 - 1024)
+        for expected in (*PLATFORMS, *headings, "and 50 more"):
+            self.assertIn(expected, event["summary"])
+
     def report(self, reports):
-        """Combine the artifacts' reports and return the owner event built from them."""
+        """Combine the platforms' reports and return the owner event built from them."""
         notify = self.jobs["notify-failure"]
         with tempfile.TemporaryDirectory() as scratch:
             scratch = pathlib.Path(scratch)
-            for artifact, body in reports.items():
-                directory = scratch / "new-branch-build" / f"new-branch-build-77-{artifact}"
-                directory.mkdir(parents=True)
-                (directory / "report.txt").write_text(body)
+            # Merged artifacts land in the path itself, one or many.
+            download = self.step(notify, "Download the build reports")["with"]
+            self.assertIs(True, download["merge-multiple"])
+            self.assertEqual("new-branch-build-${{ github.run_id }}-${{ github.run_attempt }}-*", download["pattern"])
+            (scratch / download["path"]).mkdir()
+            for platform, body in reports.items():
+                (scratch / download["path"] / f"{platform}.txt").write_text(body)
             for folder in ("autorelease", "scripts"):
                 (scratch / folder).symlink_to(ROOT / folder)
             for name in ("Combine the platforms' build reports", "Create a structured event keyed on the admitted action"):
@@ -1345,9 +1366,9 @@ class NewBranchDiscoveryWorkflowTests(unittest.TestCase):
         advice = {functions: "in scripts/verify-functions.php", self.FEATURES: "or scripts/verify-features.php",
                   self.MODULES: "correct expected-modules/8.7.txt"}
         for body, expected in advice.items():
-            for artifact in ("linux-x86_64", "discovery-1-linux-x86_64"):
-                with self.subTest(body=body, artifact=artifact):
-                    event = self.report({artifact: body, "macos-aarch64": ""})
+            for others in ({}, {"macos-aarch64": ""}):
+                with self.subTest(body=body, others=others):
+                    event = self.report({"linux-x86_64": body, **others})
                     self.assertEqual("needs_human", event["state"])
                     self.assertIn(f"```text\nlinux-x86_64:\n{body}```\n\nRun: https://example.test/run", event["summary"])
                     self.assertEqual([expected], [text for text in advice.values() if text in event["summary"]])

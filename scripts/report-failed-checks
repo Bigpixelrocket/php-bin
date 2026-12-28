@@ -5,8 +5,9 @@
 `scripts/compare-modules.sh` each print a heading with one indented entry per name
 below it. `scripts/smoke-test-linux.sh` runs the last two in every container, so the
 same finding can come many times: each is printed once. A long list is cut with a
-line that says so, so one check never hides another. A log without such a heading
-prints nothing.
+line that says so, so one check never hides another, and a long entry is cut too, so
+the reports of all three platforms fit into one GitHub issue. A log without such a
+heading prints nothing.
 
 With `--advice`, read such a report instead and print one line per kind of finding
 that says what to correct.
@@ -21,7 +22,15 @@ FEATURES = "Features this build lacks:"
 MISSING_MODULES = "Missing modules:"
 UNEXPECTED_MODULES = "Unexpected modules:"
 HEADINGS = (FUNCTIONS, FEATURES, MISSING_MODULES, UNEXPECTED_MODULES)
-LIMIT = 60
+LIMIT = 40
+WIDTH = 120
+
+
+def entry(line):
+    # `scripts/notify-autorelease` keeps its state in HTML comments of the issue, so
+    # text from a build must not hold one.
+    line = line.replace("<!--", "<! --")
+    return line if len(line) <= WIDTH else f"{line[: WIDTH - 3]}..."
 
 
 def findings(log):
@@ -33,7 +42,7 @@ def findings(log):
         if named in found:
             heading = named
         elif heading and re.match(r"  [-+] ", line):
-            found[heading][line] = None
+            found[heading][entry(line)] = None
         else:
             heading = None
     return {heading: list(entries) for heading, entries in found.items() if entries}
