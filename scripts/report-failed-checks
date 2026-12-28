@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Print what the release checks in a build log found missing, for the owner issue.
+
+`scripts/verify-functions.php`, `scripts/verify-features.php`, and
+`scripts/compare-modules.sh` each print a heading with one indented entry per name
+below it. `scripts/smoke-test-linux.sh` runs the last two in every container, so the
+same finding can come many times: each is printed once. A long list is cut with a
+line that says so, so one check never hides another, and a long entry is cut too, so
+the reports of all three platforms fit into one GitHub issue. A log without such a
+heading prints nothing.
+
+With `--advice`, read such a report instead and print one line per kind of finding
+that says what to correct.
+"""
+
+import argparse
+import pathlib
+import re
+
+FUNCTIONS = "Functions the PHP source declares but this build lacks:"
+FEATURES = "Features this build lacks:"
+MISSING_MODULES = "Missing modules:"
+UNEXPECTED_MODULES = "Unexpected modules:"
+HEADINGS = (FUNCTIONS, FEATURES, MISSING_MODULES, UNEXPECTED_MODULES)
+LIMIT = 40
+WIDTH = 120
+
+
+def entry(line):
+    # `scripts/notify-autorelease` keeps its state in HTML comments of the issue, so
+    # text from a build must not hold one. Every name is printable ASCII: anything else
+    # is replaced, since the shell drops NUL bytes and could join a comment again, and
+    # so that WIDTH also counts bytes, which Linux limits per command argument.
+    line = re.sub(r"[^ -~]", "?", line).replace("<!--", "<! --")
+    return line if len(line) <= WIDTH else f"{line[: WIDTH - 3]}..."
+
+
+def findings(log):
+    """Return each heading with its distinct entries, in the order of HEADINGS."""
+    found = {heading: {} for heading in HEADINGS}
+    heading = None
+    for line in log.splitlines():
+        named = line.removeprefix("FAIL ")
+        if named in found:
+            heading = named
+        elif heading and re.match(r"  [-+] ", line):
+            found[heading][entry(line)] = None
+        else:
+            heading = None
+    return {heading: list(entries) for heading, entries in found.items() if entries}
+
+
+def report(log):
+    lines = []
+    for heading, entries in findings(log).items():
+        lines += [heading, *entries[:LIMIT]]
+        if len(entries) > LIMIT:
+            lines.append(f"  ... and {len(entries) - LIMIT} more in the run's log")
+    return lines
+
+
+def advice(text, module_list):
+    lines = set(text.splitlines())
+    found = []
+    if FUNCTIONS in lines:
+        found.append(
+            "Functions are missing: correct the build recipe, or name them with a reason in"
+            " scripts/verify-functions.php when PHP declares them for another system or kind of build only."
+        )
+    if FEATURES in lines:
+        found.append(
+            "Features are missing: correct the build recipe, or scripts/verify-features.php when PHP itself dropped them."
+        )
+    if lines & {MISSING_MODULES, UNEXPECTED_MODULES}:
+        found.append(f"The modules differ from the module list: correct {module_list}.")
+    return found
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("file", type=pathlib.Path)
+    parser.add_argument("--advice", metavar="MODULE_LIST", help="the branch's module list, named in the advice")
+    options = parser.parse_args()
+    text = options.file.read_text(encoding="utf-8", errors="replace")
+    for line in report(text) if options.advice is None else advice(text, options.advice):
+        print(line)
+
+
+if __name__ == "__main__":
+    main()
