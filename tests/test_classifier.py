@@ -845,12 +845,6 @@ class WorkflowWiringTests(unittest.TestCase):
             self.assertNotIn("openai", text, path.name)
             self.assertNotIn("codex", text, path.name)
 
-    def test_only_a_named_module_mismatch_asks_for_a_module_list_fix(self):
-        implement = (ROOT / ".github/workflows/autorelease-implement.yml").read_text()
-        self.assertIn("grep -qE '^(Missing modules:|Unexpected modules:)' new-branch-build/module-diff.txt", implement)
-        self.assertIn("rm -f new-branch-build/module-diff.txt", implement)
-        self.assertIn("-s new-branch-build/module-diff.txt", implement)
-
     def test_the_lifecycle_merge_is_bound_to_the_validated_commit(self):
         # A later attempt can replace the automation branch, so the merge is bound to
         # the validated commit.
@@ -867,18 +861,20 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertEqual(2, publish.count("ref: ${{ needs.release.outputs.mise_commit }}"))
         self.assertNotIn('.misePhpCommit release-run/mise-readiness.json)" = "$mise_commit"', publish)
 
-    def test_module_diff_extraction_matches_the_comparison_output(self):
-        implement = (ROOT / ".github/workflows/autorelease-implement.yml").read_text()
-        pattern = re.search(r"grep -E '([^']+)'", implement).group(1)
+    def test_the_owner_report_reads_the_comparison_output(self):
         result = subprocess.run(
             [str(ROOT / "scripts/compare-modules.sh"), str(ROOT / "tests/fixtures/modules.txt"),
              str(ROOT / "tests/fixtures/expected-missing.txt"), "exact"],
             capture_output=True, text=True,
         )
         self.assertNotEqual(0, result.returncode)
-        diff = [line for line in result.stderr.splitlines() if re.match(pattern, line)]
-        self.assertIn("Missing modules:", diff)
-        self.assertTrue(any(line.startswith("  - ") for line in diff), diff)
+        with tempfile.NamedTemporaryFile("w", suffix=".log") as log:
+            log.write(result.stderr)
+            log.flush()
+            report = subprocess.run([str(ROOT / "scripts/report-failed-checks"), log.name],
+                                    capture_output=True, text=True, check=True).stdout.splitlines()
+        self.assertIn("Missing modules:", report)
+        self.assertTrue(any(line.startswith("  - ") for line in report), report)
 
 
 if __name__ == "__main__":

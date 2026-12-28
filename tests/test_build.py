@@ -1252,71 +1252,110 @@ class NewBranchDiscoveryWorkflowTests(unittest.TestCase):
         self.assertEqual("new-branch-build-${{ github.run_id }}-${{ matrix.platform }}", retained["with"]["name"])
         self.assertEqual("new-branch-build/", retained["with"]["path"])
 
-    def failed_build(self, output):
-        """Run the new-branch build step on a build.sh that prints `output` and fails."""
+    # What StaticPHP prints in every build, then what the check under test prints.
+    NOISE = "Checking if re2c version >= 1.0.3 ... 3.1\n  - an unrelated list\n"
+    FEATURES = "Features this build lacks:\n  - gd: AVIF\n"
+    MODULES = "Missing modules:\n  - imap\n"
+
+    def failed_step(self, jobs, job, name, script, output, env):
+        """Run a step on a `script` that prints `output` and fails, then the report step; return the report."""
         with tempfile.TemporaryDirectory() as scratch:
             scratch = pathlib.Path(scratch)
             (scratch / "scripts").mkdir()
             (scratch / "output.txt").write_text(output)
-            (scratch / "scripts/build.sh").write_text("#!/usr/bin/env bash\ncat output.txt >&2\nexit 3\n")
-            (scratch / "scripts/build.sh").chmod(0o755)
-            result = self.run_step(self.jobs["build-new-branch"], "Build and compare modules exactly", scratch,
-                                   {"VERSION": "8.7.0"})
+            for tool in ("build.sh", "package.sh", "validate-autorelease-archive", "smoke-test-linux.sh"):
+                (scratch / "scripts" / tool).write_text(
+                    "#!/usr/bin/env bash\ncat output.txt >&2\nexit 3\n" if tool == script else "#!/usr/bin/env bash\n")
+                (scratch / "scripts" / tool).chmod(0o755)
+            (scratch / "scripts/report-failed-checks").symlink_to(ROOT / "scripts/report-failed-checks")
+            if script == "smoke-test-linux.sh":
+                (scratch / "new-branch-build").mkdir()
+                (scratch / "new-branch-build/build.log").write_text("Function check passed: 4000 functions and methods.\n")
+            result = self.run_step(jobs[job], name, scratch, {"VERSION": "8.7.0", **env})
             self.assertEqual(3, result.returncode, result.stderr)
-            reports = scratch / "new-branch-build"
-            return {path.name: path.read_text() for path in reports.iterdir()
-                    if path.name != "build.log" and path.stat().st_size}
+            self.assertIn(output, result.stdout)
+            result = self.run_step(jobs[job], "Report what the checks found missing", scratch, {})
+            self.assertEqual(0, result.returncode, result.stderr)
+            return (scratch / "new-branch-build/report.txt").read_text()
 
-    def test_a_failed_check_keeps_the_names_it_misses(self):
-        noise = "Checking if re2c version >= 1.0.3 ... 3.1\n  - an unrelated list\n"
-        for script, name in (("verify-functions.php", "mbstring: mb_split()"), ("verify-features.php", "gd: AVIF")):
-            with self.subTest(script=script):
-                # The heading is read from the check itself, so the two cannot drift apart.
-                heading = re.search(r'fwrite\(STDERR, "([^"$]*lacks:)\\n"\)', (ROOT / "scripts" / script).read_text())[1]
-                self.assertEqual({"missing-features.txt": f"{heading}\n  - {name}\n"},
-                                 self.failed_build(f"{noise}{heading}\n  - {name}\nStopped.\n  - later\n"))
-        self.assertEqual(["module-diff.txt"], list(self.failed_build("Missing modules:\n  - imap\n")))
-        self.assertEqual({}, self.failed_build(f"{noise}configure: error: no library\n"))
+    def test_every_build_of_a_new_branch_reports_only_what_its_checks_miss(self):
+        steps = {
+            "build": (self.jobs, "build-new-branch", "Build and compare modules exactly", "build.sh", {}),
+            "smoke test": (self.jobs, "build-new-branch", "Package and smoke test on Linux distributions",
+                           "smoke-test-linux.sh", {"PLATFORM": "linux-x86_64"}),
+            "discovery": (self.discover_jobs, "discover", "Build, leaving out extensions that do not compile", "build.sh",
+                          {"PASS": "1", "FINAL": "false", "PLATFORM": "linux-x86_64", "GITHUB_OUTPUT": os.devnull}),
+        }
+        for label, (jobs, job, name, script, env) in steps.items():
+            for found in (self.FEATURES, self.MODULES):
+                with self.subTest(step=label, found=found):
+                    log = f"{self.NOISE}{found}Stopped.\n  - later\n"
+                    self.assertEqual(found, self.failed_step(jobs, job, name, script, log, env))
+            with self.subTest(step=label):
+                self.assertEqual("", self.failed_step(jobs, job, name, script, f"{self.NOISE}configure: error: x\n", env))
+        retained = self.step(self.discover_jobs["discover"], "Retain the build report")
+        self.assertEqual("new-branch-build-${{ github.run_id }}-discovery-${{ inputs.pass }}-${{ matrix.platform }}",
+                         retained["with"]["name"])
 
-    def report(self, reports, build_result="failure"):
-        """Combine the platforms' reports and return the owner event built from them."""
+    def checks_report(self, log, *arguments):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = pathlib.Path(scratch) / "log.txt"
+            path.write_bytes(log if isinstance(log, bytes) else log.encode())
+            return subprocess.run([str(ROOT / "scripts/report-failed-checks"), str(path), *arguments],
+                                  capture_output=True, text=True, check=True).stdout
+
+    def test_the_report_knows_every_heading_the_checks_print(self):
+        pattern = r'(?:fwrite\(STDERR, |echo )"((?:Functions|Features|Missing|Unexpected)[^"$]*:)(?:\\n)?"'
+        headings = [heading for script in ("verify-functions.php", "verify-features.php", "compare-modules.sh")
+                    for heading in re.findall(pattern, (ROOT / "scripts" / script).read_text())]
+        self.assertEqual(4, len(headings), headings)
+        for heading in headings:
+            self.assertEqual(f"{heading}\n  - name\n", self.checks_report(f"{heading}\n  - name\n"))
+
+    def test_the_report_prints_a_finding_once_and_cuts_a_long_list(self):
+        # The smoke test finds the same in every container.
+        self.assertEqual(self.FEATURES + self.MODULES,
+                         self.checks_report(f"FAIL {self.FEATURES}ok\n{self.MODULES}" * 7))
+        functions = "Functions the PHP source declares but this build lacks:\n"
+        names = [f"  - gd: f{number}()" for number in range(90)]
+        report = self.checks_report(functions + "\n".join(names) + "\n" + self.MODULES).splitlines()
+        self.assertEqual([functions.strip(), *names[:60], "  ... and 30 more in the run's log", *self.MODULES.splitlines()], report)
+        self.assertEqual(self.MODULES, self.checks_report(b"\xff\xfe\n" + self.MODULES.encode()))
+
+    def report(self, reports):
+        """Combine the artifacts' reports and return the owner event built from them."""
         notify = self.jobs["notify-failure"]
         with tempfile.TemporaryDirectory() as scratch:
             scratch = pathlib.Path(scratch)
-            for (platform, name), body in reports.items():
-                directory = scratch / "new-branch-build" / f"new-branch-build-77-{platform}"
-                directory.mkdir(parents=True, exist_ok=True)
-                (directory / name).write_text(body)
-            (scratch / "autorelease").symlink_to(ROOT / "autorelease")
+            for artifact, body in reports.items():
+                directory = scratch / "new-branch-build" / f"new-branch-build-77-{artifact}"
+                directory.mkdir(parents=True)
+                (directory / "report.txt").write_text(body)
+            for folder in ("autorelease", "scripts"):
+                (scratch / folder).symlink_to(ROOT / folder)
             for name in ("Combine the platforms' build reports", "Create a structured event keyed on the admitted action"):
-                script = self.step(notify, name)["run"].replace("${{ github.run_id }}", "77")
-                subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=scratch, check=True, env={
-                    **os.environ, "ACTION_KEY": "new_branch:8.7", "VERSION": "8.7.0",
-                    "BUILD_RESULT": build_result, "RUN_URL": "https://example.test/run",
-                })
+                self.assertNotIn("if", self.step(notify, name))
+                result = self.run_step(notify, name, scratch, {
+                    "ACTION_KEY": "new_branch:8.7", "VERSION": "8.7.0", "RUN_URL": "https://example.test/run"})
+                self.assertEqual(0, result.returncode, result.stderr)
             return json.loads((scratch / "event.json").read_text())
 
-    def test_the_owner_issue_carries_what_each_platform_misses(self):
-        features = "Features this build lacks:\n  - gd: AVIF\n"
-        modules = "Missing modules:\n  - imap\n"
-        event = self.report({("linux-x86_64", "missing-features.txt"): features, ("macos-aarch64", "module-diff.txt"): ""})
-        self.assertEqual("needs_human", event["state"])
-        self.assertIn(f"```text\nlinux-x86_64:\n{features}```\n\nRun: https://example.test/run", event["summary"])
-        self.assertIn("Correct the recipe by pull request", event["summary"])
-        self.assertNotIn("expected-modules", event["summary"])
-
-        event = self.report({("linux-x86_64", "module-diff.txt"): modules})
-        self.assertEqual("needs_human", event["state"])
-        self.assertIn(f"```text\nlinux-x86_64:\n{modules}```", event["summary"])
-        self.assertIn("Correct expected-modules/8.7.txt by pull request", event["summary"])
-        self.assertNotIn("Correct the recipe", event["summary"])
-
-        event = self.report({("macos-aarch64", "missing-features.txt"): features, ("linux-aarch64", "module-diff.txt"): modules})
-        self.assertIn(f"macos-aarch64:\n{features}linux-aarch64:\n{modules}", event["summary"])
-        self.assertIn("Correct the recipe by pull request", event["summary"])
-        self.assertIn("Correct expected-modules/8.7.txt", event["summary"])
-
-        for reports in ({}, {("macos-aarch64", "missing-features.txt"): ""}):
+    def test_the_owner_issue_carries_what_each_platform_misses_and_what_to_correct(self):
+        functions = "Functions the PHP source declares but this build lacks:\n  - standard: new_call()\n"
+        advice = {functions: "in scripts/verify-functions.php", self.FEATURES: "or scripts/verify-features.php",
+                  self.MODULES: "correct expected-modules/8.7.txt"}
+        for body, expected in advice.items():
+            for artifact in ("linux-x86_64", "discovery-1-linux-x86_64"):
+                with self.subTest(body=body, artifact=artifact):
+                    event = self.report({artifact: body, "macos-aarch64": ""})
+                    self.assertEqual("needs_human", event["state"])
+                    self.assertIn(f"```text\nlinux-x86_64:\n{body}```\n\nRun: https://example.test/run", event["summary"])
+                    self.assertEqual([expected], [text for text in advice.values() if text in event["summary"]])
+        event = self.report({"macos-aarch64": functions + self.FEATURES, "linux-aarch64": self.MODULES})
+        self.assertIn(f"macos-aarch64:\n{functions}{self.FEATURES}linux-aarch64:\n{self.MODULES}", event["summary"])
+        for text in advice.values():
+            self.assertIn(text, event["summary"])
+        for reports in ({}, {"macos-aarch64": ""}):
             event = self.report(reports)
             self.assertEqual("blocked", event["state"])
             self.assertEqual("Autorelease implementation of new_branch:8.7 failed: https://example.test/run", event["summary"])

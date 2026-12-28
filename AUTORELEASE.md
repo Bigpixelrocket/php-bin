@@ -641,43 +641,44 @@ platform reports stops the run with the owner issue, since one list cannot
 describe it.
 
 `scripts/apply-autorelease-plan` writes that list as
-`expected-modules/<branch>.txt` (the only per-branch recipe input; `stages/`
-and `patches/` are shared by every branch) in its canonical form, and
-regenerates `support-policy.json` with the branch added, bound to the plan's
-evidence digests and action key and accepted at the capture time. The sealed
-edit is validated in a clean checkout, and the branch's first release is then
-built for real at the validated commit on every platform, each of which must
-pass the function and feature checks (`scripts/verify-functions.php` and
+`expected-modules/<branch>.txt` (the only per-branch recipe input; `stages/` and
+`patches/` are shared by every branch) in its canonical form, and regenerates
+`support-policy.json` with the branch added, bound to the plan's evidence
+digests and action key and accepted at the capture time. The sealed edit is
+validated in a clean checkout, and the branch's first release is then built for
+real at the validated commit on every platform, each of which must pass the
+function and feature checks (`scripts/verify-functions.php` and
 `scripts/verify-features.php`, which ask for nothing the list leaves out) and
 the exact module comparison against the list, and each Linux archive must pass
-the same distribution smoke test the release runs; the owner issue carries what
-each failing platform's checks and module comparison found missing. Every later build of the branch reads the same
-list: a `!` line keeps the extension out, and the comparison stays exact, so a
-patch release never silently loses an extension the branch shipped. A list
-already on the base, such as one corrected by pull request, is used as it is
-and never rediscovered. A run that still fails stops without merging, and the
-owner issue for the `new_branch:<branch>` key carries the failure; the next
-watcher run with no patch due retries it, and patches on maintained branches
-take priority once no implementation is in flight. `mise-php` then regenerates
-`support-snapshot.json` and `lib/policy.lua` from the merged policy with its
-own deterministic scripts. The readiness and event records then merge on their
-own: `autorelease-events/`, `autorelease-state/`, and `mise-php`'s `readiness/`
-sit outside CODEOWNERS precisely so their exact-SHA automation PRs satisfy
-branch protection without a reviewer, while every protected control still
-cannot. `Protected controls` admits each record PR only from
-`github-actions[bot]` in this repository, as one file directly on the base
-commit, from the exact workflow run named by its branch while that run is in
-progress on main: evidence from the watcher, which must also have started at
-exactly the base commit and carry a matching attestation; completed events from
-publish or the watcher; and a lifecycle's `php_bin_ready` record from the
-implementation run, which must name the base commit as its validated merge and
-carry the policy digests of the base tree. A new branch therefore publishes
-with no human approval. Publication waits only on machine facts — matching
-`php_bin_ready` and `mise_ready` records at exact commits. The `mise_ready`
-record names the mise-php synchronization commit it validated, and the record
-itself merges on top of it, so the publish job requires the captured mise-php
-`main` to contain that commit and verifies installs with the plugin checked out
-at exactly it.
+the same distribution smoke test the release runs. When one of these checks
+fails, here or in a discovery pass before, the owner issue carries what each
+platform misses or has too much of (`scripts/report-failed-checks`) and what to
+correct. Every later build of the branch reads the same list: a `!` line keeps
+the extension out, and the comparison stays exact, so a patch release never
+silently loses an extension the branch shipped. A list already on the base, such
+as one corrected by pull request, is used as it is and never rediscovered. A run
+that still fails stops without merging, and the owner issue for the
+`new_branch:<branch>` key carries the failure; the next watcher run with no
+patch due retries it, and patches on maintained branches take priority once no
+implementation is in flight. `mise-php` then regenerates `support-snapshot.json`
+and `lib/policy.lua` from the merged policy with its own deterministic scripts.
+The readiness and event records then merge on their own: `autorelease-events/`,
+`autorelease-state/`, and `mise-php`'s `readiness/` sit outside CODEOWNERS
+precisely so their exact-SHA automation PRs satisfy branch protection without a
+reviewer, while every protected control still cannot. `Protected controls`
+admits each record PR only from `github-actions[bot]` in this repository, as one
+file directly on the base commit, from the exact workflow run named by its
+branch while that run is in progress on main: evidence from the watcher, which
+must also have started at exactly the base commit and carry a matching
+attestation; completed events from publish or the watcher; and a lifecycle's
+`php_bin_ready` record from the implementation run, which must name the base
+commit as its validated merge and carry the policy digests of the base tree. A
+new branch therefore publishes with no human approval. Publication waits only on
+machine facts — matching `php_bin_ready` and `mise_ready` records at exact
+commits. The `mise_ready` record names the mise-php synchronization commit it
+validated, and the record itself merges on top of it, so the publish job
+requires the captured mise-php `main` to contain that commit and verifies
+installs with the plugin checked out at exactly it.
 
 Retirement is the mirror image and equally unattended. A maintained branch
 whose supported-versions row is marked end of life becomes
